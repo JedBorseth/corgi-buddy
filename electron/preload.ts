@@ -13,8 +13,9 @@ type Handler = (...args: never[]) => void;
  *  tuck             boolean
  *  summoned         (shown again: tray, shortcut, after a fullscreen app closes)
  *  launch-at-login  boolean (changed from the tray menu or after setLaunchAtLogin)
+ *  hide-in-fullscreen boolean (changed from the tray menu)
  */
-const EVENTS = ["init", "cursor", "dock", "falling", "landed", "toggle-chat", "tuck", "summoned", "launch-at-login"] as const;
+const EVENTS = ["init", "cursor", "dock", "falling", "landed", "toggle-chat", "tuck", "summoned", "launch-at-login", "hide-in-fullscreen"] as const;
 
 contextBridge.exposeInMainWorld("corgiHost", {
   on(channel: (typeof EVENTS)[number], fn: Handler) {

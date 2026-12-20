@@ -208,6 +208,24 @@ function onFullscreenChange(isFs: boolean) {
   rebuildTrayMenu();
 }
 
+function setHideInFullscreen(on: boolean) {
+  hideInFullscreen = on;
+  // Turning it off while a fullscreen app has pushed Corgi aside brings him straight back.
+  // (fullscreenNow is left alone: it mirrors the watcher, which only reports changes.)
+  if (win && !win.isDestroyed()) {
+    if (!on && autoHidden) {
+      autoHidden = false;
+      if (!userHidden) { win.showInactive(); win.setAlwaysOnTop(true, "floating"); send("summoned"); }
+    } else if (on && fullscreenNow && !summonedOverFullscreen && !userHidden && win.isVisible()) {
+      autoHidden = true;
+      win.hide();
+    }
+  }
+  saveState();
+  send("hide-in-fullscreen", on);
+  rebuildTrayMenu();
+}
+
 // ------------------------------------------------------------------ launch at login
 function loginOptions() {
   // In dev the executable is electron itself, so the app path must be passed along.
@@ -283,9 +301,15 @@ function createWindow() {
       launchAtLogin: getLaunchAtLogin(), launchAtLoginSupported: LOGIN_ITEMS, hideInFullscreen,
     });
   });
+  // Reload a crashed renderer, but give up if it keeps dying (e.g. a broken GPU driver) instead of looping.
+  let crashes: number[] = [];
   win.webContents.on("render-process-gone", (_e, details) => {
     console.warn("[corgi] renderer gone:", details.reason);
-    if (!quitting && details.reason !== "clean-exit") win?.reload();
+    if (quitting || details.reason === "clean-exit") return;
+    const now = Date.now();
+    crashes = [...crashes.filter((t) => now - t < 60_000), now];
+    if (crashes.length <= 3) win?.reload();
+    else console.error("[corgi] renderer crashed 4 times in a minute; not reloading");
   });
   win.once("ready-to-show", () => { if (!userHidden) win?.showInactive(); });
   win.on("closed", () => { win = null; });
@@ -365,7 +389,7 @@ ipcMain.on("drag-end", () => {
 ipcMain.on("set-dock", (_e, d: Dock) => { if (d === "left" || d === "right") setDock(d, true); });
 ipcMain.on("set-size", (_e, s: SizeKey) => { if (s in SIZES) setSize(s); });
 ipcMain.on("set-launch-at-login", (_e, on: boolean) => setLaunchAtLogin(!!on));
-ipcMain.on("set-hide-in-fullscreen", (_e, on: boolean) => { hideInFullscreen = !!on; saveState(); rebuildTrayMenu(); });
+ipcMain.on("set-hide-in-fullscreen", (_e, on: boolean) => setHideInFullscreen(!!on));
 ipcMain.on("hide", () => hideCorgi());
 ipcMain.on("quit", () => app.quit());
 
@@ -384,7 +408,7 @@ function rebuildTrayMenu() {
     { label: "Sit on the right", type: "radio", checked: dock === "right", click: () => setDock("right", true) },
     { type: "separator" },
     ...(IS_WIN ? [{ label: "Step aside for fullscreen apps", type: "checkbox" as const, checked: hideInFullscreen,
-      click: (item: Electron.MenuItem) => { hideInFullscreen = item.checked; saveState(); } }] : []),
+      click: (item: Electron.MenuItem) => setHideInFullscreen(item.checked) }] : []),
     ...(LOGIN_ITEMS ? [{ label: IS_WIN ? "Start with Windows" : "Open at login", type: "checkbox" as const, checked: getLaunchAtLogin(),
       click: (item: Electron.MenuItem) => setLaunchAtLogin(item.checked) }] : []),
     { type: "separator" },

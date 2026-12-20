@@ -9,6 +9,8 @@
  * Signals (polled ~1 s, two consecutive readings needed to change state):
  *  - the foreground window's rect covers its whole monitor (borderless/fullscreen apps,
  *    browser video fullscreen) AND that monitor is the one Corgi is on;
+ *    A maximized window that still has a title bar is never treated as fullscreen: with an
+ *    auto-hiding taskbar it covers the monitor too, but it's just a big normal window;
  *  - SHQueryUserNotificationState reports exclusive D3D fullscreen or presentation mode
  *    (any monitor; exclusive fullscreen is also where overlays misbehave most).
  */
@@ -29,9 +31,15 @@ export function coversMonitor(win: WinRect, mon: WinRect, slack = 1): boolean {
 // SHQueryUserNotificationState results
 export const QUNS = { NOT_PRESENT: 1, BUSY: 2, RUNNING_D3D_FULL_SCREEN: 3, PRESENTATION_MODE: 4, ACCEPTS_NOTIFICATIONS: 5, QUIET_TIME: 6, APP: 7 } as const;
 
-export function decide(input: { fgClass: string; fgIsSelf: boolean; fgIconic: boolean; sameMonitor: boolean; covers: boolean; quns: number }): boolean {
+// Window style bits (GetWindowLongW GWL_STYLE)
+export const WS_CAPTION = 0x00c00000;
+export const WS_MAXIMIZE = 0x01000000;
+/** A maximized window with a title bar: a normal window, even when it covers the whole monitor. */
+export const isFramedMaximized = (style: number) => (style & WS_MAXIMIZE) !== 0 && (style & WS_CAPTION) === WS_CAPTION;
+
+export function decide(input: { fgClass: string; fgIsSelf: boolean; fgIconic: boolean; fgFramedMaximized?: boolean; sameMonitor: boolean; covers: boolean; quns: number }): boolean {
   if (input.quns === QUNS.RUNNING_D3D_FULL_SCREEN || input.quns === QUNS.PRESENTATION_MODE) return true;
-  if (input.fgIsSelf || input.fgIconic || IGNORED_CLASSES.has(input.fgClass)) return false;
+  if (input.fgIsSelf || input.fgIconic || input.fgFramedMaximized || IGNORED_CLASSES.has(input.fgClass)) return false;
   return input.sameMonitor && input.covers;
 }
 
@@ -61,6 +69,7 @@ export const WIN32_PROTOS = {
   GetForegroundWindow: ["user32", "uintptr_t __stdcall GetForegroundWindow()"],
   GetWindowRect: ["user32", "bool __stdcall GetWindowRect(uintptr_t hWnd, _Out_ CORGI_RECT *lpRect)"],
   IsIconic: ["user32", "bool __stdcall IsIconic(uintptr_t hWnd)"],
+  GetWindowLongW: ["user32", "int32 __stdcall GetWindowLongW(uintptr_t hWnd, int nIndex)"],
   MonitorFromWindow: ["user32", "uintptr_t __stdcall MonitorFromWindow(uintptr_t hwnd, uint32 dwFlags)"],
   GetMonitorInfoW: ["user32", "bool __stdcall GetMonitorInfoW(uintptr_t hMonitor, _Inout_ CORGI_MONITORINFO *lpmi)"],
   GetClassNameW: ["user32", "int __stdcall GetClassNameW(uintptr_t hWnd, _Out_ uint16_t *lpClassName, int nMaxCount)"],
@@ -77,6 +86,8 @@ function loadWin32(): Win32 {
   const GetForegroundWindow = fn("GetForegroundWindow");
   const GetWindowRect = fn("GetWindowRect");
   const IsIconic = fn("IsIconic");
+  const GetWindowLongW = fn("GetWindowLongW");
+  const GWL_STYLE = -16;
   const MonitorFromWindow = fn("MonitorFromWindow");
   const GetMonitorInfoW = fn("GetMonitorInfoW");
   const GetClassNameW = fn("GetClassNameW");
@@ -103,6 +114,7 @@ function loadWin32(): Win32 {
         fgClass,
         fgIsSelf: fg === ownHwnd,
         fgIconic: !!IsIconic(fg),
+        fgFramedMaximized: isFramedMaximized(GetWindowLongW(fg, GWL_STYLE) >>> 0),
         sameMonitor: monFg !== 0n && monFg === monSelf,
         covers: hasRect && miOk && coversMonitor(rect, mi.rcMonitor),
         quns: qOk ? quns[0] : 0,

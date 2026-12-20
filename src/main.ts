@@ -18,6 +18,7 @@ interface Host {
   setDock(d: Dock): void; setSize(s: Settings["size"]): void; hide(): void; quit(): void;
   /** Added by newer hosts; absent in the browser stub and older builds. */
   setLaunchAtLogin?(on: boolean): void;
+  setHideInFullscreen?(on: boolean): void;
 }
 declare global { interface Window { corgiHost?: Host; __corgiDemo?: (step: string) => void } }
 const inElectron = !!window.corgiHost;
@@ -50,7 +51,10 @@ const history: ChatMessage[] = [];
 const corgi = new Corgi(canvas);
 const tips = new TipQueue(TIPS, undefined, performance.now());
 let shortcut = "CommandOrControl+Shift+Space";
-let launchAtLogin: boolean | null = host.setLaunchAtLogin ? false : null;
+// Host-managed options: null until the host says it supports them (init event).
+let launchAtLogin: boolean | null = null;
+let hideInFullscreen: boolean | null = null;
+let platform = "";
 let chatOpen = false;
 let tucked = false;
 let lastActivity = performance.now();
@@ -221,6 +225,11 @@ function setView(v: "chat" | "settings") {
     renderSettings($("settings"), settings, onSetting, {
       shortcut, onQuit: () => host.quit(), launchAtLogin,
       onLaunchAtLogin: (on) => { launchAtLogin = on; host.setLaunchAtLogin?.(on); },
+      launchAtLoginNote: launchAtLogin === null
+        ? (inElectron ? "Not supported on this system" : "Available in the desktop app")
+        : `Be there when ${platform === "darwin" ? "you log in" : "Windows starts"}`,
+      hideInFullscreen,
+      onHideInFullscreen: (on) => { hideInFullscreen = on; host.setHideInFullscreen?.(on); },
     });
   } else if (chatOpen) {
     requestAnimationFrame(() => input.focus());
@@ -541,12 +550,21 @@ host.on("dock", (d: Dock) => applyDock(d));
 host.on("toggle-chat", (force?: boolean) => (force || !chatOpen ? openChat() : closeChat()));
 host.on("tuck", (t: boolean) => setTucked(t));
 host.on("summoned", () => { corgi.play("enter"); setTimeout(() => corgi.play("greet"), 750); });
-host.on("init", (cfg: { dock: Dock; shortcut: string; size: Settings["size"]; launchAtLogin?: boolean }) => {
+host.on("init", (cfg: {
+  dock: Dock; shortcut: string; size: Settings["size"]; platform?: string;
+  launchAtLogin?: boolean; launchAtLoginSupported?: boolean; hideInFullscreen?: boolean;
+}) => {
   shortcut = cfg.shortcut;
   settings.size = cfg.size;
-  if (typeof cfg.launchAtLogin === "boolean" && host.setLaunchAtLogin) launchAtLogin = cfg.launchAtLogin;
+  platform = cfg.platform ?? "";
+  launchAtLogin = cfg.launchAtLoginSupported && host.setLaunchAtLogin ? !!cfg.launchAtLogin : null;
+  hideInFullscreen = platform === "win32" && host.setHideInFullscreen ? cfg.hideInFullscreen !== false : null;
   applyDock(cfg.dock);
 });
+// The tray menu can change these too; keep an open settings view in sync.
+const refreshSettings = () => { if (chatOpen && card.dataset.view === "settings") setView("settings"); };
+host.on("launch-at-login", (on: boolean) => { if (launchAtLogin !== null) { launchAtLogin = on; refreshSettings(); } });
+host.on("hide-in-fullscreen", (on: boolean) => { if (hideInFullscreen !== null) { hideInFullscreen = on; refreshSettings(); } });
 
 // cursor feed: eyes follow the pointer anywhere on screen
 function onCursor(p: { x: number; y: number }) {
@@ -615,6 +633,9 @@ window.__corgiDemo = (step: string) => {
     }
     case "scrolled-up": thread.scrollTop = 0; break;
     case "settings": openChat(false); setView("settings"); break;
+    // preview the Windows-only rows on any OS
+    case "settings-scroll": $("settings").scrollTop = 9999; break;
+    case "settings-win": platform = "win32"; launchAtLogin ??= false; hideInFullscreen ??= true; openChat(false); setView("settings"); break;
     case "sleep": closeChat(); hideBubble(); setView("chat"); sleep(); break;
     case "tuck": wake(false); setTucked(true); break;
     case "untuck": setTucked(false); break;

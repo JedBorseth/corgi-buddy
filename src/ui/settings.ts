@@ -25,6 +25,11 @@ export interface SettingsExtras {
   /** null when the host can't manage login items (browser preview). */
   launchAtLogin: boolean | null;
   onLaunchAtLogin: (on: boolean) => void;
+  /** Shown under the startup switch: why it's unavailable, or what it does. */
+  launchAtLoginNote: string;
+  /** null when the host can't detect fullscreen apps (anything but Windows). */
+  hideInFullscreen: boolean | null;
+  onHideInFullscreen: (on: boolean) => void;
 }
 
 export function renderSettings(root: HTMLElement, s: Settings, onChange: Change, extras: SettingsExtras) {
@@ -58,7 +63,8 @@ export function renderSettings(root: HTMLElement, s: Settings, onChange: Change,
       ${swRow("Nap when idle", "Doze off after a minute of quiet", "napWhenIdle", s.napWhenIdle)}
       ${swRow("Helpful tips", "The occasional suggestion, never spammy", "tips", s.tips)}
       ${swRow("Sounds", "Little cardboard thumps and pops", "sounds", s.sounds)}
-      ${swRow("Launch at startup", login === null ? "Available in the desktop app" : "Be there when Windows starts", "launchAtLogin", !!login, login === null)}
+      ${extras.hideInFullscreen === null ? "" : swRow("Step aside for fullscreen", "Hide while a game or fullscreen video is up", "hideInFullscreen", extras.hideInFullscreen)}
+      ${swRow("Launch at startup", extras.launchAtLoginNote, "launchAtLogin", !!login, login === null)}
     </div>
     <div class="set-group">
       <div class="set-label">About</div>
@@ -79,6 +85,7 @@ export function renderSettings(root: HTMLElement, s: Settings, onChange: Change,
       const on = b.getAttribute("aria-checked") !== "true";
       b.setAttribute("aria-checked", String(on));
       if (b.dataset.key === "launchAtLogin") extras.onLaunchAtLogin(on);
+      else if (b.dataset.key === "hideInFullscreen") extras.onHideInFullscreen(on);
       else onChange(b.dataset.key as keyof Settings, on as never);
     });
   });

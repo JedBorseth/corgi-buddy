@@ -3,8 +3,8 @@
 A 3D cardboard-box desktop buddy for Windows. *Corgi*: short for **corrugated**, and also a very good boy.
 
 Corgi sits on your taskbar in a transparent, always-on-top overlay. He blinks, follows your cursor
-with his eyes, naps when you're idle, peeks out from behind the taskbar when tucked away, and chats in
-a speech-bubble UI. The AI is a stand-in for now (`src/assistant/mock.ts`); the front end is real.
+with his eyes, wags, flicks his ear flaps, sticks his tongue out now and then, naps when you're idle,
+peeks out from behind the taskbar when tucked away, and chats in a speech-bubble UI. The AI is a stand-in for now (`src/assistant/mock.ts`); the front end is real.
 
 ## Run
 
@@ -23,14 +23,23 @@ pnpm dist:win     # NSIS installer + portable zip in release/
 ```
 
 Builds fine from Linux (wine is used for exe resource editing). Output dir can be overridden with
-`-c.directories.output=<dir>`.
+`-c.directories.output=<dir>`. The installer is unsigned, so SmartScreen will warn on first run.
+
+The only native dependency is [koffi](https://koffi.dev) (FFI with prebuilt binaries, so nothing is
+compiled at build time). It reads the foreground window to notice fullscreen games and videos; if it
+fails to load, that one feature switches itself off.
 
 ## Using it
 
 - **Click** Corgi to open the chat; **drag** him anywhere: he drops back onto the taskbar and faces the screen centre.
 - **Ctrl+Shift+Space** summons him and focuses the chat from anywhere.
 - Hover for quick tools: chat, tuck away (peeks from behind the taskbar), hide (tray icon brings him back).
-- Settings (slider icon in the chat card): side, size, cursor following, naps, tips, sounds.
+- Settings (slider icon in the chat card): side, size, theme (auto/light/dark), cursor following, naps,
+  tips, sounds, stepping aside for fullscreen apps, and launch at startup.
+- Corgi hides while a fullscreen game or video is in front and comes back when it closes. Summoning him
+  with the shortcut or tray overrides that until the fullscreen app closes.
+- Multiple monitors: he remembers which display he was on and re-seats himself when the resolution,
+  scaling or taskbar changes, or when a monitor is unplugged.
 - Transparent areas are click-through on Windows/macOS; only Corgi and his UI catch the mouse.
 
 ## Hooking up an AI
@@ -43,9 +52,12 @@ swap it for `MockAssistant` in `src/main.ts`. Lip sync already follows the strea
 
 | Path | What |
 | --- | --- |
-| `electron/main.ts` | Overlay window, tray, global shortcut, drag + gravity drop, click-through, capture mode |
+| `electron/main.ts` | Overlay window, tray, global shortcut, drag + gravity drop, click-through, visibility, login item, capture mode |
+| `electron/placement.ts` | Pure placement math (work-area docking, multi-monitor restore/re-anchor) |
+| `electron/fullscreen.ts` | Windows fullscreen-app detection via user32/shell32 (koffi) |
 | `electron/preload.ts` | `window.corgiHost` bridge |
 | `src/character/Corgi.ts` | three.js scene, lighting, procedural animation (moods, clips, springs, lip sync, gaze) |
+| `src/character/personality.ts` | Dog clips (wag, pant, blep, tilt...) and the idle fidget scheduler |
 | `src/main.ts` | Overlay controller: bubble, chat, settings, sleep/tuck, pointer handling |
 | `src/ui/*`, `src/styles.css` | UI pieces and styling |
 | `public/models/corgi.glb` | Real-time model (baked PBR textures) |
@@ -57,7 +69,9 @@ swap it for `MockAssistant` in `src/main.ts`. Lip sync already follows the strea
 ```bash
 blender -b --factory-startup --python tools/blender/build_character.py -- corgi.blend
 blender -b corgi.blend --python tools/blender/export_glb.py -- public/models/corgi.glb
-blender -b corgi.blend --python tools/blender/render_icon.py -- build/icon.png
+blender -b corgi.blend --python tools/blender/render_icon.py -- app.png app
+blender -b corgi.blend --python tools/blender/render_icon.py -- face.png face
+python3 build/make_icons.py app.png face.png   # icon.png, icon.ico, tray.ico, tray.png
 ```
 
 Use an official Blender 4.5+ build (it needs OpenImageDenoise and GPU baking).

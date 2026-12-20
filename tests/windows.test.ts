@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { coversMonitor, decide, Hysteresis, hwndFromBuffer, QUNS, WIN32_PROTOS, WIN32_STRUCTS } from "../electron/fullscreen";
+import { coversMonitor, decide, Hysteresis, hwndFromBuffer, isFramedMaximized, QUNS, WS_CAPTION, WS_MAXIMIZE, WIN32_PROTOS, WIN32_STRUCTS } from "../electron/fullscreen";
 import { dockFor, edgeX, reanchorX, restingBounds, restorePlacement } from "../electron/placement";
 
 const size = { width: 460, height: 640 };
@@ -51,6 +51,15 @@ describe("fullscreen detection", () => {
     expect(decide({ ...base, fgIsSelf: true })).toBe(false);
     expect(decide({ ...base, sameMonitor: false })).toBe(false);
     expect(decide({ ...base, covers: false, quns: QUNS.RUNNING_D3D_FULL_SCREEN })).toBe(true);
+  });
+  it("treats a maximized window with a title bar as normal (auto-hide taskbar)", () => {
+    const base = { fgClass: "Chrome_WidgetWin_1", fgIsSelf: false, fgIconic: false, sameMonitor: true, covers: true, quns: QUNS.ACCEPTS_NOTIFICATIONS };
+    const maximized = 0x14cf0000 | WS_MAXIMIZE; // WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MAXIMIZE
+    expect(isFramedMaximized(maximized)).toBe(true);
+    expect(isFramedMaximized(0x94000000 >>> 0)).toBe(false); // WS_POPUP | WS_VISIBLE: borderless fullscreen
+    expect(isFramedMaximized(WS_CAPTION)).toBe(false); // not maximized
+    expect(decide({ ...base, fgFramedMaximized: true })).toBe(false);
+    expect(decide({ ...base, fgFramedMaximized: false })).toBe(true);
   });
   it("needs two readings in a row to flip", () => {
     const h = new Hysteresis(false, 2);
