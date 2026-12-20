@@ -437,7 +437,17 @@ window.__corgiDemo = (step: string) => {
     case "hover": closeChat(); hideBubble(); stage.classList.add("hover"); break;
     case "drag": stage.classList.remove("hover"); corgi.setMood("dragging"); break;
     case "land": corgi.setMood("idle"); corgi.play("land", 1); break;
+    case "ear-flick": hideBubble(); corgi.flickEar(); break;
     default:
+      if (step.startsWith("pose=")) {
+        finishSpeech(); hideBubble(); corgi.setMood("idle");
+        const [name, at] = step.slice(5).split("@");
+        if (name === "talk") { corgi.setMood("talking"); corgi.setMouth(1); corgi.debugPose(null, 0); }
+        else corgi.debugPose(name as Parameters<typeof corgi.play>[0], Number(at ?? 1));
+        break;
+      }
+      if (step.startsWith("play=")) { hideBubble(); corgi.play(step.slice(5) as Parameters<typeof corgi.play>[0]); break; }
+      if (step.startsWith("react=")) { hideBubble(); corgi.react(step.slice(6) as Parameters<typeof corgi.react>[0]); break; }
       if (step.startsWith("look=")) {
         const [tone, exposure, env, key] = step.slice(5).split("/");
         corgi.setLook({ tone: tone as "agx", exposure: +exposure, env: +env, key: +key });

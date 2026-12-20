@@ -63,4 +63,25 @@ export class Clip {
   }
 }
 
-export type Channel = "hop" | "squash" | "bow" | "lean" | "turn" | "brows" | "eyesOpen" | "happy" | "jaw" | "flapKick";
+export type Channel =
+  | "hop" | "squash" | "bow" | "lean" | "turn" | "brows" | "browAsym" | "eyesOpen" | "happy" | "jaw" | "flapKick"
+  | "wag" | "tongue" | "ears" | "lookX" | "lookY";
+
+/** Smooth 0..1..0 envelope: rises over `attack`, holds, falls over `release` before `dur`. */
+export function envelope(t: number, dur: number, attack: number, release: number) {
+  if (t <= 0 || t >= dur) return 0;
+  const up = attack > 0 ? clamp(t / attack, 0, 1) : 1;
+  const down = release > 0 ? clamp((dur - t) / release, 0, 1) : 1;
+  return ease.inOutSine(Math.min(up, down));
+}
+
+/** Sample an arbitrary function of time into linear keys (for oscillations like wagging or panting). */
+export function shapeKeys(dur: number, fn: (t: number) => number, fps = 60): Key[] {
+  const n = Math.max(2, Math.ceil(dur * fps));
+  const keys: Key[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = (i / n) * dur;
+    keys.push([t, fn(t), ease.linear]);
+  }
+  return keys;
+}
