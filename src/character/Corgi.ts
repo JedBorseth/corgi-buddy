@@ -79,6 +79,8 @@ const RIM_Y = 0.86;
 // With the hat on, the front and back flaps fold shut and the hat sits on them; the side flaps stay
 // up as ears. (Sat down in the open box, the front wall hid it from the camera.)
 const HAT_Y = RIM_Y + 0.085;
+/** Inward ear angle (rad, about the hinge) at which the flap tip meets the hat brim. */
+const EAR_HAT_LIMIT = -1.0;
 
 interface ActiveClip { clip: Clip; t: number; gain: number }
 
@@ -583,6 +585,7 @@ export class Corgi {
     const fbFold = ease.inOutSine(clamp(Math.max(lid * 2 - 1, sp.hatLid.value), 0, 1));
     const near = this.nearSide();
     const thinking = m === "thinking";
+    const hatWorn = this.hat ? clamp(sp.hatScale.value, 0, 1) : 0;
     for (const f of this.flaps) {
       f.s.kick((-clamp(a, -60, 60) * 0.004 + kick * 3.2) * f.gain * dt * 60);
       f.s.update(dt);
@@ -594,6 +597,11 @@ export class Corgi {
       if (f.kind === "back") angle += wag;
       // thinking: the flaps drum in a rolling wave, like fingers on a desk
       if (thinking) angle += Math.sin(t * 8.5 - f.phase * 1.9) * 0.11;
+      // hat on: an ear can come in as far as the brim, not through it (soft stop ~20° past upright)
+      if (f.kind === "ear" && hatWorn > 0 && angle < EAR_HAT_LIMIT) {
+        const soft = EAR_HAT_LIMIT - 0.2 * (1 - Math.exp((angle - EAR_HAT_LIMIT) / 0.2));
+        angle += (soft - angle) * hatWorn;
+      }
       angle = angle * live + fold * f.closeAngle;
       tmpQ.setFromAxisAngle(axis, angle);
       f.node.quaternion.copy(f.rest).multiply(tmpQ);
