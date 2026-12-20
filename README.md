@@ -36,8 +36,8 @@ fails to load, that one feature switches itself off.
 - **Ctrl+Shift+Space** summons him and focuses the chat from anywhere.
 - Hover for quick tools: chat, a trick (sparkle), tuck away (peeks from behind the taskbar), hide (tray icon brings him back).
 - Chat header: pencil starts a new chat; the terminal button continues this conversation in Claude Code.
-- Settings (slider icon in the chat card): side, size, theme (auto/light/dark), Santa hat (auto wears it
-  Dec 1 to Jan 6), cursor following, naps, tips, sounds, stepping aside for fullscreen apps, and launch at startup.
+- Settings (slider icon in the chat card): side, size, theme (auto/light/dark), Santa hat (when he may
+  decide to wear it), cursor following, naps, tips, sounds, stepping aside for fullscreen apps, and launch at startup.
 - Corgi hides while a fullscreen game or video is in front and comes back when it closes. Summoning him
   with the shortcut or tray overrides that until the fullscreen app closes.
 - Multiple monitors: he remembers which display he was on and re-seats himself when the resolution,
@@ -65,15 +65,22 @@ Code: `electron/claude.ts` (finding, running and parsing the CLI) and `src/assis
 
 ## Animations
 
-- **Idle:** something every 6 to 14 s. Small fidgets (look around, ear flick, sniff, head tilt, blep, yawn,
-  stretch, shake, waving a flap when your cursor is near, straightening his hat) play any time. The big
-  tricks wait until he has been left alone for 20 s: peekaboo (folds his lid shut, then pops open), spin,
-  dance, chasing his tail until he is dizzy, sneezing his hat off, hiccups, and diving into the floor.
-  Ears twitch at random, eyes wander when the cursor is still, and he gestures with a flap while talking.
+- **While you use him** (chat open, hovering, dragging, waiting on a reply): small fidgets every 6 to 14 s:
+  look around, ear flick, sniff, head tilt, blep, yawn, stretch, shake, waving a flap when your cursor is
+  near, straightening his hat. Ears twitch at random, eyes wander when the cursor is still, and he
+  gestures with a flap while talking.
+- **When you're not using him** (20 s with none of the above): something every 4 to 9 s, mostly tricks:
+  peekaboo (folds his lid shut, then pops open), spin, dance, chasing his tail until he's dizzy,
+  sneezing, hiccups, diving into the floor, backflip, cartwheel, teetering on one edge, trying to fly,
+  barking, nodding off and jolting awake, blowing a bubblegum bubble that pops, and moonwalking.
+  After 3 quiet minutes (no mouse movement anywhere) he naps.
+- **Santa hat:** one of those idle decisions. He looks up, the front and back flaps fold shut and the hat
+  drops onto them (the side flaps stay up as ears); after at least 30 s he pushes it off again. Setting:
+  Holidays (Dec 1 to Jan 6, the default), Any time, or Never.
 - **Working:** thinking drums the flaps in a rolling wave; searching or reading the web brings out a
-  magnifying glass that he sweeps across his face; the first words of an answer pop a lightbulb.
-- **Box folding:** naps fold the side flaps in and lay the front and back over them. With the hat on, the
-  front and back stay folded shut under it and the side flaps stay up as ears.
+  magnifying glass that he sweeps across his face; a lightbulb pops when an answer starts after a wait.
+- **Box folding:** naps fold the side flaps in and lay the front and back over them.
+- The sparkle button in the hover tools plays a random trick.
 - Capture steps for these (`scripts/capture.sh "trick:2000,eureka:600,..."`): `trick`, `eureka`, `hat-on`,
   `hat-off`, `mood=searching`, `pose=<clip>@<seconds>` (see `window.__corgiDemo` in `src/main.ts`).
 
@@ -88,7 +95,7 @@ Code: `electron/claude.ts` (finding, running and parsing the CLI) and `src/assis
 | `electron/preload.ts` | `window.corgiHost` bridge |
 | `src/character/Corgi.ts` | three.js scene, lighting, procedural animation (moods, clips, springs, lip sync, gaze) |
 | `src/character/personality.ts` | Dog clips (wag, pant, blep, tilt...), tricks, and the idle fidget scheduler |
-| `src/character/props.ts` | Santa hat (skinned, springy tip), magnifying glass, lightbulb |
+| `src/character/props.ts` | Santa hat (skinned, springy tip), magnifying glass, lightbulb, bubblegum |
 | `src/main.ts` | Overlay controller: bubble, chat, settings, sleep/tuck, pointer handling |
 | `src/ui/*`, `src/styles.css` | UI pieces and styling |
 | `public/models/corgi.glb` | Real-time model (baked PBR textures) |

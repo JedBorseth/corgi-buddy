@@ -223,6 +223,123 @@ export const TRICK_CLIPS = {
     lookY: [[0, 0], [0.12, 0.22], [0.9, 0.22], [1.2, 0]],
     flapKick: [[0, 0], [0.31, 0], [0.32, 0.6], [0.38, 0]],
   }),
+  /** Crouch, spring up and somersault over backwards; sticks the landing. */
+  backflip: new Clip({
+    hop: [[0, 0], [0.3, 0], [0.72, 0.62, ease.outQuad], [1.14, 0, ease.inQuad], [1.6, 0]],
+    flip: [[0, 0], [0.36, 0], [1.08, -Math.PI * 2, ease.inOutSine], [1.6, -Math.PI * 2]],
+    squash: [[0, 0], [0.12, -0.14], [0.3, -0.16], [0.4, 0.12], [0.7, 0.03], [1.14, -0.17, ease.outQuad], [1.28, 0.06], [1.42, -0.02], [1.55, 0]],
+    bow: [[0, 0], [0.28, 0.06], [0.38, -0.04], [0.6, 0]],
+    eyesOpen: [[0, 0], [0.3, -0.5], [0.42, 0.15], [1.0, 0.15], [1.14, -0.3], [1.35, 0]],
+    ears: [[0, 0], [0.4, 0.35], [1.05, 0.35], [1.25, 0]],
+    flapKick: [[0, 0], [1.14, 0], [1.15, 1.4], [1.21, 0]],
+    happy: [[0, 0], [1.15, 0], [1.3, 1], [2.2, 1], [2.5, 0]],
+    brows: [[0, 0], [1.15, 0], [1.3, 0.03], [2.2, 0.025], [2.5, 0]],
+    hatHop: [[0, 0], [1.14, 0], [1.25, 0.06, ease.outQuad], [1.4, 0, ease.inQuad], [1.5, 0]],
+  }),
+  /** A cartwheel in the air, flaps out like arms. */
+  cartwheel: new Clip({
+    hop: [[0, 0], [0.28, 0], [0.7, 0.6, ease.outQuad], [1.12, 0, ease.inQuad], [1.6, 0]],
+    roll: [[0, 0], [0.32, 0], [1.08, Math.PI * 2, ease.inOutSine], [1.6, Math.PI * 2]],
+    shiftX: [[0, 0], [0.3, 0], [1.1, 0.12, ease.inOutSine], [1.6, 0.12], [2.3, 0, ease.inOutSine]],
+    squash: [[0, 0], [0.12, -0.13], [0.28, -0.15], [0.38, 0.11], [0.7, 0.03], [1.12, -0.16, ease.outQuad], [1.26, 0.05], [1.4, -0.02], [1.55, 0]],
+    flapNear: [[0, 0], [0.3, -0.55, ease.outQuad], [1.1, -0.55], [1.4, 0]],
+    flapFar: [[0, 0], [0.3, -0.55, ease.outQuad], [1.1, -0.55], [1.4, 0]],
+    eyesOpen: [[0, 0], [0.32, 0.12], [1.0, 0.12], [1.15, -0.25], [1.35, 0]],
+    flapKick: [[0, 0], [1.12, 0], [1.13, 1.2], [1.19, 0]],
+    happy: [[0, 0], [0.3, 0.7], [1.0, 0.7], [1.3, 1], [2.0, 1], [2.3, 0]],
+    hatHop: [[0, 0], [1.12, 0], [1.22, 0.05, ease.outQuad], [1.36, 0, ease.inQuad], [1.45, 0]],
+  }),
+  /** Tips onto one edge, wobbles, flails... and just about saves it. Phew. */
+  teeter: new Clip({
+    tip: [[0, 0], [0.25, -0.05], [0.55, 0.36, ease.outQuad], [0.8, 0.27], [1.05, 0.4], [1.3, 0.3], [1.6, 0.4],
+      [2.05, 0.12, ease.inOutSine], [2.25, -0.06, ease.outQuad], [2.45, 0.02], [2.6, 0]],
+    flapNear: shapeKeys(2.6, (t) => (t > 0.4 && t < 2.1 ? -0.35 + wave(t, 4.6) * 0.4 : 0) * envelope(t, 2.6, 0.5, 0.6)),
+    flapFar: shapeKeys(2.6, (t) => (t > 0.4 && t < 2.1 ? -0.35 + wave(t, 4.6, Math.PI) * 0.4 : 0) * envelope(t, 2.6, 0.5, 0.6)),
+    eyesOpen: [[0, 0], [0.45, 0.22], [2.0, 0.22], [2.25, -0.55], [2.5, -0.55], [2.8, 0]],
+    brows: [[0, 0], [0.45, 0.042], [2.0, 0.04], [2.25, -0.005], [2.8, 0]],
+    jaw: [[0, 0], [0.5, 0.42], [1.9, 0.38], [2.2, 0.12], [2.6, 0]],
+    happy: [[0, 0], [2.2, 0], [2.45, 0.9], [3.1, 0.9], [3.4, 0]],
+    hatTilt: shapeKeys(2.6, (t) => wave(t, 2.3) * 0.12 * envelope(t, 2.6, 0.4, 0.6)),
+  }),
+  /** Flaps his ears as hard as he can, lifts off a little... and plops back down. */
+  fly: new Clip({
+    ears: shapeKeys(3.6, (t) => (t < 2.55 ? (wave(t, 6.2) * 0.62 - 0.4) * envelope(t, 2.55, 0.25, 0.08) : 0), 120),
+    hop: [[0, 0], [0.45, 0], [0.8, 0.06], [1.3, 0.16], [1.9, 0.26], [2.45, 0.3], [2.6, 0.29], [2.78, 0, ease.inQuad], [3.6, 0]],
+    squash: [[0, 0], [0.3, -0.05], [0.5, 0.05], [2.6, 0.06], [2.78, -0.17, ease.outQuad], [2.95, 0.05], [3.1, -0.02], [3.3, 0]],
+    bow: [[0, 0], [0.5, 0.04], [2.5, 0.04], [2.75, 0], [3.6, 0]],
+    brows: [[0, 0], [0.4, -0.012], [2.5, -0.012], [2.6, 0.045], [3.0, 0.03], [3.6, 0]],
+    eyesOpen: [[0, 0], [0.4, -0.25], [2.5, -0.25], [2.6, 0.25], [2.78, -0.6], [3.0, 0], [3.6, 0]],
+    jaw: [[0, 0], [2.55, 0], [2.65, 0.4], [3.0, 0.1], [3.3, 0]],
+    flapKick: [[0, 0], [2.78, 0], [2.79, 1.6], [2.85, 0]],
+    happy: [[0, 0], [3.0, 0], [3.25, 0.7], [3.9, 0.7], [4.2, 0]],
+    hatHop: [[0, 0], [2.78, 0], [2.9, 0.08, ease.outQuad], [3.06, 0, ease.inQuad], [3.15, 0]],
+  }),
+  /** "Woof! Woof!" */
+  bark: new Clip({
+    jaw: [[0, 0], [0.15, 0], [0.27, 0.8], [0.38, 0.6], [0.5, 0], [0.62, 0], [0.74, 0.85], [0.85, 0.6], [0.98, 0], [1.6, 0]],
+    hop: [[0, 0], [0.16, 0], [0.26, 0.05, ease.outQuad], [0.38, 0, ease.inQuad], [0.6, 0], [0.7, 0.055, ease.outQuad], [0.82, 0, ease.inQuad], [1.0, 0]],
+    squash: [[0, 0], [0.14, -0.06], [0.24, 0.07], [0.4, -0.04], [0.58, -0.06], [0.68, 0.07], [0.84, -0.04], [1.0, 0]],
+    bow: [[0, 0], [0.18, 0.04], [0.26, -0.05], [0.45, 0], [0.62, 0.04], [0.7, -0.05], [0.9, 0]],
+    ears: [[0, 0], [0.22, -0.22], [1.1, -0.2], [1.4, 0]],
+    flapKick: [[0, 0], [0.24, 0], [0.25, 0.7], [0.3, 0], [0.68, 0], [0.69, 0.7], [0.74, 0]],
+    brows: [[0, 0], [0.2, 0.03], [1.1, 0.03], [1.4, 0]],
+    happy: [[0, 0], [0.2, 1], [1.3, 1], [1.6, 0]],
+    wag: wagClip(1.6, 0.28, 5),
+  }),
+  /** Dozes off where he stands, head nodding... then jolts awake. "I'm up!" */
+  nodOff: new Clip({
+    eyesOpen: [[0, 0], [0.6, -0.4], [1.4, -0.75], [1.8, -0.45], [2.6, -0.92], [3.15, -0.92], [3.2, 0.25], [3.8, 0.1], [4.4, 0]],
+    bow: [[0, 0], [1.4, 0.05], [1.8, 0.02], [2.9, 0.09], [3.15, 0.1], [3.22, -0.05, ease.outQuad], [3.6, 0.01], [4.0, 0]],
+    ears: [[0, 0], [0.8, 0.12], [3.1, 0.3], [3.25, -0.22], [3.8, 0]],
+    jaw: [[0, 0], [1.5, 0.1], [3.1, 0.14], [3.2, 0], [3.25, 0.45], [3.6, 0.1], [3.9, 0]],
+    hop: [[0, 0], [3.17, 0], [3.27, 0.08, ease.outQuad], [3.42, 0, ease.inQuad], [3.5, 0]],
+    squash: [[0, 0], [1.4, -0.03], [3.15, -0.05], [3.25, 0.08], [3.45, -0.04], [3.7, 0]],
+    flapKick: [[0, 0], [3.2, 0], [3.21, 1.5], [3.27, 0]],
+    brows: [[0, 0], [2.6, -0.006], [3.2, 0.045], [3.9, 0.03], [4.4, 0]],
+    lean: shapeKeys(4.6, (t) => (t > 3.4 ? wave(t - 3.4, 2.4) * 0.05 * envelope(t - 3.4, 1.2, 0.1, 0.6) : 0)),
+  }),
+  /** Blows a big pink bubblegum bubble, which pops in his face. */
+  bubblegum: new Clip({
+    gum: [[0, 0], [0.5, 0], [0.9, 0.22], [1.3, 0.28], [1.8, 0.55], [2.3, 0.7], [2.8, 1.0], [2.83, 0], [4.2, 0]],
+    jaw: [[0, 0], [0.4, 0.08], [2.8, 0.08], [2.86, 0.3], [3.2, 0.05], [3.6, 0]],
+    lookY: [[0, 0], [0.5, -0.22], [2.8, -0.26], [2.9, 0], [4.2, 0]],
+    lookX: [[0, 0], [0.5, 0.06], [2.8, 0.06], [2.9, 0], [4.2, 0]],
+    eyesOpen: [[0, 0], [1.5, 0.05], [2.75, 0.18], [2.84, -0.85], [3.15, -0.8], [3.4, 0], [4.2, 0]],
+    brows: [[0, 0], [1.8, 0.02], [2.75, 0.04], [2.85, -0.01], [3.4, 0.02], [4.2, 0]],
+    squash: [[0, 0], [2.8, 0.02], [2.85, -0.09, ease.outQuad], [3.0, 0.04], [3.2, 0]],
+    bow: [[0, 0], [2.82, 0], [2.86, -0.06], [3.2, 0]],
+    flapKick: [[0, 0], [2.83, 0], [2.84, 1.2], [2.9, 0]],
+    happy: [[0, 0], [3.3, 0], [3.5, 1], [4.0, 1], [4.4, 0]],
+    hop: [[0, 0], [3.4, 0], [3.5, 0.03], [3.6, 0], [3.7, 0.03], [3.8, 0], [4.0, 0]],
+  }),
+  /** Slides smoothly toward the middle of the screen and back, leaning back, flaps swinging. Smooth. */
+  moonwalk: new Clip({
+    shiftX: [[0, 0], [0.3, 0], [1.8, 0.2, ease.inOutSine], [2.0, 0.2], [3.5, 0, ease.inOutSine], [3.8, 0]],
+    hop: shapeKeys(3.8, (t) => Math.abs(wave(t, 1.3)) * 0.028 * envelope(t, 3.8, 0.3, 0.3)),
+    squash: shapeKeys(3.8, (t) => (Math.abs(wave(t, 1.3)) - 0.6) * 0.04 * envelope(t, 3.8, 0.3, 0.3)),
+    bow: [[0, 0], [0.4, -0.06], [3.4, -0.06], [3.8, 0]],
+    turn: shapeKeys(3.8, (t) => wave(t, 0.26) * 0.12 * envelope(t, 3.8, 0.3, 0.4)),
+    flapNear: shapeKeys(3.8, (t) => (wave(t, 1.3) * 0.28 - 0.2) * envelope(t, 3.8, 0.3, 0.3)),
+    flapFar: shapeKeys(3.8, (t) => (wave(t, 1.3, Math.PI) * 0.28 - 0.2) * envelope(t, 3.8, 0.3, 0.3)),
+    browAsym: [[0, 0], [0.4, 0.02], [3.4, 0.02], [3.8, 0]],
+    eyesOpen: [[0, 0], [0.4, -0.35], [3.4, -0.35], [3.8, 0]],
+    happy: [[0, 0], [0.4, 0.8], [3.4, 0.8], [3.8, 0]],
+  }),
+  /** Looks up as the Santa hat drops onto him, then beams. */
+  dressUp: new Clip({
+    lookY: [[0, 0], [0.2, 0.3], [1.2, 0.3], [1.5, 0]],
+    brows: [[0, 0], [0.2, 0.03], [1.2, 0.03], [1.5, 0]],
+    ears: [[0, 0], [0.25, -0.15], [1.1, -0.15], [1.4, 0]],
+    happy: [[0, 0], [1.1, 0], [1.3, 1], [2.0, 1], [2.4, 0]],
+  }),
+  /** Pushes the hat off with both flaps and watches it go. */
+  undress: new Clip({
+    flapNear: [[0, 0], [0.12, -0.95, ease.outQuad], [0.35, -0.9], [0.7, 0]],
+    flapFar: [[0, 0], [0.15, -0.95, ease.outQuad], [0.38, -0.9], [0.75, 0]],
+    lookY: [[0, 0], [0.15, 0.32], [0.8, 0.32], [1.2, 0]],
+    eyesOpen: [[0, 0], [0.15, 0.12], [0.8, 0.1], [1.2, 0]],
+    happy: [[0, 0], [0.8, 0], [1.0, 0.6], [1.5, 0.6], [1.8, 0]],
+  }),
   /** Small talking gestures: a nod with a flap flourish, either side. */
   gestureNear: new Clip({
     bow: [[0, 0], [0.12, 0.045], [0.3, -0.01], [0.5, 0]],
@@ -242,16 +359,30 @@ export type Reaction = "happy" | "curious" | "sad" | "surprised";
 
 // ------------------------------------------------------------------ idle fidgets
 export type Fidget =
-  | "lookAround" | "earFlick" | "sniff" | "tilt" | "blep" | "yawn" | "stretch" | "shake" | "wave"
-  | "peekaboo" | "spin" | "dance" | "chase" | "sneeze" | "hiccup" | "dive" | "hatAdjust";
+  | "lookAround" | "earFlick" | "sniff" | "tilt" | "blep" | "yawn" | "stretch" | "shake" | "wave" | "hatAdjust"
+  | "peekaboo" | "spin" | "dance" | "chase" | "sneeze" | "hiccup" | "dive"
+  | "backflip" | "cartwheel" | "teeter" | "fly" | "bark" | "nodOff" | "bubblegum" | "moonwalk"
+  /** Decides to put the Santa hat on / take it off (Corgi handles these itself). */
+  | "hatOn" | "hatOff";
 
 const WEIGHTS: Record<Fidget, number> = {
-  lookAround: 3, earFlick: 3, sniff: 2, tilt: 2, blep: 1.4, yawn: 0.6, stretch: 1, shake: 1, wave: 1.6,
-  peekaboo: 1.4, spin: 1.2, dance: 1.2, chase: 0.9, sneeze: 0.9, hiccup: 0.8, dive: 0.8, hatAdjust: 1.4,
+  lookAround: 3, earFlick: 3, sniff: 2, tilt: 2, blep: 1.4, yawn: 0.6, stretch: 1, shake: 1, wave: 1.6, hatAdjust: 1.4,
+  peekaboo: 1.2, spin: 1.1, dance: 1.1, chase: 0.9, sneeze: 0.9, hiccup: 0.8, dive: 0.8,
+  backflip: 1, cartwheel: 1, teeter: 0.9, fly: 0.9, bark: 1, nodOff: 0.7, bubblegum: 1, moonwalk: 1,
+  hatOn: 1.2, hatOff: 1.6,
 };
-/** Show-off tricks wait until he's been left alone for a bit, so he isn't busy while you work with him. */
-const BIG: Fidget[] = ["peekaboo", "spin", "dance", "chase", "sneeze", "hiccup", "dive"];
+/**
+ * Show-off tricks are what he does when you're not using him: they wait until he's been left alone
+ * for BIG_AFTER seconds, then make up most of what he does (AMBIENT of the picks).
+ */
+export const BIG: Fidget[] = [
+  "peekaboo", "spin", "dance", "chase", "sneeze", "hiccup", "dive",
+  "backflip", "cartwheel", "teeter", "fly", "bark", "nodOff", "bubblegum", "moonwalk", "hatOn",
+];
 export const BIG_AFTER = 20;
+const AMBIENT = 0.65;
+/** He keeps the hat on at least this long before he may take it off again. */
+export const HAT_MIN_WEAR = 30;
 /** Fidgets that still read when only Corgi's top peeks out from behind the taskbar. */
 const TUCKED_OK: Fidget[] = ["lookAround", "earFlick", "tilt", "hatAdjust"];
 
@@ -263,6 +394,10 @@ export interface FidgetContext {
   idleFor?: number;
   /** Wearing the Santa hat. */
   hat?: boolean;
+  /** He may put the hat on (holiday season, or the setting says any time). */
+  hatAllowed?: boolean;
+  /** Seconds he's had the hat on. */
+  hatWornFor?: number;
 }
 
 /** Picks an occasional idle behaviour with randomness, weights and no back-to-back repeats. */
@@ -283,20 +418,25 @@ export class FidgetScheduler {
     if (now < this.nextAt) return null;
     if (!ctx.idle) { this.nextAt = now + 1.5; return null; }
     const idleFor = ctx.idleFor ?? Infinity;
-    const pool = (Object.keys(WEIGHTS) as Fidget[]).filter((f) =>
+    let pool = (Object.keys(WEIGHTS) as Fidget[]).filter((f) =>
       f !== this.last
       && (!ctx.tucked || TUCKED_OK.includes(f))
       && !(f === "lookAround" && ctx.cursorActive)
       && !(f === "wave" && !ctx.cursorActive)        // waves at you only when you're around
       && !(f === "hatAdjust" && !ctx.hat)
+      && !(f === "hatOn" && (ctx.hat || !ctx.hatAllowed))
+      && !(f === "hatOff" && (!ctx.hat || (ctx.hatWornFor ?? 0) < HAT_MIN_WEAR))
       && !(BIG.includes(f) && idleFor < BIG_AFTER));
+    // left alone: mostly tricks
+    const tricks = pool.filter((f) => BIG.includes(f));
+    if (tricks.length && this.rng() < AMBIENT) pool = tricks;
     const total = pool.reduce((s, f) => s + WEIGHTS[f], 0);
     let r = this.rng() * total;
     let pick = pool[pool.length - 1];
     for (const f of pool) { r -= WEIGHTS[f]; if (r <= 0) { pick = f; break; } }
     this.last = pick;
-    // lively but not frantic: something every 6-14 s
-    this.nextAt = now + 6 + this.rng() * 8;
+    // lively but not frantic: something every 6-14 s, a bit more often when he's left alone
+    this.nextAt = idleFor >= BIG_AFTER ? now + 4 + this.rng() * 5 : now + 6 + this.rng() * 8;
     return pick;
   }
 }

@@ -250,6 +250,68 @@ export class Bulb {
   }
 }
 
+// ------------------------------------------------------------------ bubblegum
+/** A pink bubble blown from his mouth (parent it at the lip, +z out of the face). Pops into bits. */
+export class Gum {
+  readonly group = new THREE.Group();
+  private bubble: THREE.Mesh;
+  private bits: { m: THREE.Mesh; v: THREE.Vector3 }[] = [];
+  private last = 0;
+  private popT = -1;
+  private time = 0;
+  constructor(clip: THREE.Plane[]) {
+    this.group.name = "Gum";
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0xff86bd, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.2, sheen: 0.4, sheenColor: new THREE.Color(0xffd0e6),
+      transparent: true, opacity: 0.9, clippingPlanes: clip,
+    });
+    this.bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), mat);
+    this.bubble.visible = false;
+    const bitGeo = new THREE.IcosahedronGeometry(1, 0);
+    for (let i = 0; i < 9; i++) {
+      const m = new THREE.Mesh(bitGeo, mat);
+      m.visible = false;
+      this.bits.push({ m, v: new THREE.Vector3() });
+      this.group.add(m);
+    }
+    this.group.add(this.bubble);
+  }
+  /** `v` is the gum channel (0..1); a sudden drop pops the bubble. */
+  update(v: number, dt: number) {
+    this.time += dt;
+    if (this.last > 0.45 && v < this.last - 0.25) {
+      const r = this.radius(this.last);
+      this.popT = 0;
+      for (const b of this.bits) {
+        b.v.set(Math.random() - 0.5, Math.random() - 0.3, Math.random() * 0.8).normalize().multiplyScalar(0.5 + Math.random() * 0.6);
+        b.m.position.set(0, 0, r).addScaledVector(b.v, r * 0.8);
+        b.m.rotation.set(Math.random() * 6, Math.random() * 6, 0);
+        b.m.visible = true;
+      }
+    }
+    this.last = v;
+    const r = this.radius(v);
+    this.bubble.visible = v > 0.01;
+    if (this.bubble.visible) {
+      const wob = Math.sin(this.time * 9) * 0.03 * v;
+      this.bubble.scale.set(r * (1 + wob), r * (1 - wob), r);
+      this.bubble.position.set(0, -r * 0.08, r * 0.9);
+    }
+    if (this.popT >= 0) {
+      this.popT += dt;
+      const k = this.popT / 0.4;
+      for (const b of this.bits) {
+        b.m.position.addScaledVector(b.v, dt);
+        b.v.y -= dt * 2.5;
+        b.m.scale.setScalar(0.022 * Math.max(0, 1 - k));
+      }
+      if (k >= 1) { this.popT = -1; for (const b of this.bits) b.m.visible = false; }
+    }
+  }
+  private radius(v: number) { return 0.012 + v * 0.17; }
+  get busy() { return this.last > 0.01 || this.popT >= 0; }
+}
+
 let haloTex: THREE.CanvasTexture | null = null;
 function haloTexture() {
   if (haloTex) return haloTex;

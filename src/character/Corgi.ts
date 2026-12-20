@@ -4,7 +4,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { Clip, ease, sampleTrack, spring, clamp, type Channel, type Spring } from "./motion";
 import { createTongueGeometry, createTongueMaterial } from "./tongue";
 import { DOG_CLIPS, FidgetScheduler, TRICK_CLIPS, type DogClipName, type Reaction } from "./personality";
-import { Bulb, Magnifier, SantaHat } from "./props";
+import { Bulb, Gum, Magnifier, SantaHat } from "./props";
 
 export type Mood = "idle" | "listening" | "thinking" | "searching" | "talking" | "sleeping" | "dragging";
 export type Dock = "left" | "right";
@@ -12,8 +12,12 @@ export type ClipName = "greet" | "poke" | "nod" | "enter" | "yawn" | "cheer" | "
 export type { Reaction } from "./personality";
 
 const DEG = Math.PI / 180;
+const X_AXIS = new THREE.Vector3(1, 0, 0), Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
+const BODY_MID = 0.43;      // half the box height: somersaults turn about here
+const BODY_HALF_W = 0.4;    // teetering pivots on the bottom edge
 /** Canvas height (css px) that frames Corgi himself; extra height is headroom above. */
 const FRAME_H = 300;
+const FRAME_W = 270;
 const FLOOR = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 /** Pre-authored one-shot animations. Values are offsets from the pose (squash is +/- around 1). */
@@ -72,7 +76,10 @@ const BASE_CLIPS = {
 const CLIPS: Record<ClipName, Clip> = { ...BASE_CLIPS, ...DOG_CLIPS, ...TRICK_CLIPS };
 
 /** Tricks the "do a trick" button picks from. */
-const SHOW_TRICKS: ClipName[] = ["spin", "dance", "peekaboo", "chase", "dive", "wave", "sneeze", "shake"];
+const SHOW_TRICKS: ClipName[] = [
+  "spin", "dance", "peekaboo", "chase", "dive", "wave", "sneeze", "shake",
+  "backflip", "cartwheel", "teeter", "fly", "bark", "nodOff", "bubblegum", "moonwalk",
+];
 
 /** Box geometry from the model (top rim height). */
 const RIM_Y = 0.86;
@@ -139,6 +146,12 @@ export class Corgi {
   private hatOn = false;
   private hatDropT = -1;     // >= 0 while the hat falls onto his head
   private hatLeaveT = -1;    // >= 0 while it flies off
+  private hatAllowed = false; // he may decide to put the hat on (season / setting)
+  private hatSince = 0;
+  private gum: Gum | null = null;
+  private engaged = false;   // the user is using him (chat open, hovering, dragging...)
+  /** Called when the hat goes on or comes off (on its own, or via setHat). */
+  onHatChange: ((on: boolean) => void) | null = null;
   private magnifier: Magnifier | null = null;
   private bulb: Bulb | null = null;
   private bulbT = -1;
@@ -277,12 +290,12 @@ export class Corgi {
     this.rig.position.x = this.baseX;
     if (this.hat) this.hat.side = dock === "right" ? -1 : 1; // tip flops away from the screen centre
     if (instant) this.sp.turn.snap(this.baseTurn());
+    this.resize(); // the extra width sits on the screen-centre side
   }
   setMood(m: Mood) {
     if (m === this.mood) return;
     this.paused = false;
     this.mood = m;
-    this.lastInteractAt = this.time;
     if (m === "sleeping") this.gazeOverride = null;
     if (m === "listening") this.tiltSide = -this.tiltSide; // alternate the curious head-tilt side
   }
@@ -293,7 +306,7 @@ export class Corgi {
     // restarting a clip replaces the running copy instead of doubling it up
     this.clips = this.clips.filter((c) => c.clip !== CLIPS[name]);
     this.clips.push({ clip: CLIPS[name], t: 0, gain });
-    if (!fromIdle) { this.fidgets.snooze(this.time); this.lastInteractAt = this.time; }
+    if (!fromIdle) this.fidgets.snooze(this.time);
   }
   /** Show off: a random trick (different from the last one). */
   trick() {
@@ -314,7 +327,9 @@ export class Corgi {
   setHat(on: boolean, animate = true) {
     if (on === this.hatOn || !this.hat) { this.hatOn = on; return; }
     this.hatOn = on;
+    this.hatSince = this.time;
     this.paused = false;
+    this.onHatChange?.(on);
     if (on) {
       this.hatLeaveT = -1;
       // animated: front/back flaps close first, then the hat drops onto them (see updateProps)
@@ -326,6 +341,19 @@ export class Corgi {
     }
   }
   get wearingHat() { return this.hatOn; }
+  /** Whether he may decide to put the Santa hat on now and then; disallowing takes it off. */
+  setHatAllowed(allowed: boolean) {
+    this.hatAllowed = allowed;
+    if (!allowed && this.hatOn) this.setHat(false);
+  }
+  /**
+   * The user is using him (chat open, hovering, dragging, waiting on a reply): hold the big tricks
+   * back. This is the only thing that resets his "left alone" clock; his own chatter doesn't.
+   */
+  setEngaged(on: boolean) {
+    this.engaged = on;
+    if (on) this.lastInteractAt = this.time;
+  }
   /** Emotional reaction for the app to trigger (e.g. happy when a reply lands, curious on a question). */
   react(kind: Reaction) {
     const map: Record<Reaction, ClipName> = { happy: "happy", curious: "tilt", sad: "sad", surprised: "surprised" };
@@ -376,11 +404,17 @@ export class Corgi {
     // the frustum upward (off-axis) instead of zooming out: his size and floor position stay put.
     const cam = this.camera;
     const top0 = cam.near * Math.tan((cam.fov * DEG) / 2);
+    // Likewise sideways: the bottom-right FRAME_W x FRAME_H (bottom-left when docked left) frames him;
+    // extra width is room on the screen-centre side for cartwheels and teetering.
     const frameH = Math.min(h, FRAME_H);
-    const right = top0 * (w / frameH);
+    const frameW = Math.min(w, FRAME_W);
+    const half = top0 * (frameW / frameH);
+    const extra = ((w - frameW) / frameW) * 2 * half;
+    const left = this.dock === "right" ? -half - extra : -half;
+    const right = this.dock === "right" ? half : half + extra;
     const top = top0 + ((h - frameH) / frameH) * 2 * top0;
     cam.aspect = w / h;
-    cam.projectionMatrix.makePerspective(-right, right, top, -top0, cam.near, cam.far);
+    cam.projectionMatrix.makePerspective(left, right, top, -top0, cam.near, cam.far);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
   }
 
@@ -392,7 +426,7 @@ export class Corgi {
       if (!this.ready || !this.visible) return;
       // Throttle when calm to save GPU: 60 fps when animating, 30 idle, 20 asleep.
       const busy = this.clips.length || this.mood === "talking" || this.mood === "dragging" || this.mood === "thinking" || this.mood === "searching"
-        || this.bulbT >= 0 || this.hatDropT >= 0 || this.hatLeaveT >= 0 || Math.abs(this.sp.lid.velocity) > 0.01 || Math.abs(this.sp.hatLid.velocity) > 0.01 || Math.abs(this.sp.search.velocity) > 0.01;
+        || this.bulbT >= 0 || this.hatDropT >= 0 || this.hatLeaveT >= 0 || Math.abs(this.sp.lid.velocity) > 0.01 || Math.abs(this.sp.hatLid.velocity) > 0.01 || Math.abs(this.sp.search.velocity) > 0.01 || !!this.gum?.busy;
       const fps = busy ? 60
         : this.mood === "sleeping" ? 20 : 30;
       this.frameBudget += dt;
@@ -468,6 +502,9 @@ export class Corgi {
     this.bulb = new Bulb([FLOOR]);
     this.bulb.group.visible = false;
     this.rig.add(this.hat.group, this.magnifier.group, this.bulb.group);
+    this.gum = new Gum([FLOOR]);
+    this.gum.group.position.set(0, 0.16, 0.012); // jaw-local: just above the lip, out of the mouth
+    this.jaw.add(this.gum.group);
   }
 
   private canvasToWorld(x: number, y: number, out: THREE.Vector3) {
@@ -499,11 +536,15 @@ export class Corgi {
     const sp = this.sp;
 
     // ---- idle fidgets (look around, sniff, ear flick, tilt, blep, stretch, shake)
+    if (this.engaged) this.lastInteractAt = t;
     const calm = m === "idle" && this.clips.length === 0;
     const fidget = this.fidgets.tick(t, {
-      idle: calm, tucked: this.tucked, cursorActive: t - this.lastCursorAt < 3, idleFor: t - this.lastInteractAt, hat: this.hatOn,
+      idle: calm, tucked: this.tucked, cursorActive: t - this.lastCursorAt < 3, idleFor: t - this.lastInteractAt,
+      hat: this.hatOn, hatAllowed: this.hatAllowed && !!this.hat, hatWornFor: this.hatOn ? t - this.hatSince : 0,
     });
     if (fidget === "earFlick") this.flickEar();
+    else if (fidget === "hatOn") { this.setHat(true); this.play("dressUp", 1, true); }
+    else if (fidget === "hatOff") { this.setHat(false); this.play("undress", 1, true); }
     else if (fidget) this.play(fidget, 1, true);
     // little signs of life between fidgets: a stray ear twitch
     if (t > this.nextTwitchAt) {
@@ -546,12 +587,16 @@ export class Corgi {
     const squash = 1 + breath + (c.squash ?? 0) + sp.squashMood.value;
     const hop = c.hop ?? 0;
     const sink = sp.sink.value;
+    const n = this.nearSide();
     this.rig.position.y = hop - sink;
-    this.rig.position.x = this.baseX + (c.shiftX ?? 0);
+    this.rig.position.x = this.baseX - n * (c.shiftX ?? 0); // + shiftX = toward the screen centre
+    this.rig.position.z = 0;
     this.rig.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
     const bodyYaw = sp.turn.value + (c.turn ?? 0) + (c.spin ?? 0);
     const leanNow = sp.lean.value + (c.lean ?? 0);
     this.rig.rotation.set(sp.bow.value + (c.bow ?? 0) + talkBob, bodyYaw, leanNow, "YXZ");
+    const flip = c.flip ?? 0, roll = c.roll ?? 0, tip = (c.tip ?? 0) * n;
+    if (flip || roll || tip) this.acrobatics(bodyYaw, flip, roll, tip);
     const dYaw = Math.atan2(Math.sin(bodyYaw - this.lastYaw), Math.cos(bodyYaw - this.lastYaw)); // unwrap: a finished spin jumps 2π → 0
     const yawVel = dYaw / Math.max(dt, 1e-3), leanVel = (leanNow - this.lastLean) / Math.max(dt, 1e-3);
     this.lastYaw = bodyYaw; this.lastLean = leanNow;
@@ -611,6 +656,7 @@ export class Corgi {
     }
 
     this.updateProps(dt, t, c, sideFold, a, yawVel, leanVel, wag * fbFold);
+    this.gum?.update(clamp(c.gum ?? 0, 0, 1), dt);
 
     // ---- jaw
     const jawTarget = m === "talking" ? this.mouthInput : sleeping ? 0.06 + Math.max(0, Math.sin(t * 1.4)) * 0.05 : m === "dragging" ? 0.35 : 0;
@@ -659,6 +705,33 @@ export class Corgi {
     sp.yaw.target = clamp(yaw + (c.lookX ?? 0) + this.sacc.x, -lim, lim);
     sp.pitch.target = clamp(pitch + happy * 0.12 + (c.lookY ?? 0) + this.sacc.y, -0.3, 0.26);
     for (const e of this.eyes) e.look.rotation.set(-sp.pitch.value, sp.yaw.value, 0, "YXZ");
+  }
+
+  /**
+   * Somersaults and cartwheels turn about the box's middle, teetering about its bottom edge; all in
+   * the body's own (yawed) frame, on top of the usual bow/lean.
+   */
+  private acrobatics(yaw: number, flip: number, roll: number, tip: number) {
+    const qYaw = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw);
+    const qBody = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.rig.rotation.x, 0, this.rig.rotation.z, "YXZ"));
+    const steps: [THREE.Quaternion, THREE.Vector3][] = [
+      [new THREE.Quaternion().setFromAxisAngle(X_AXIS, flip), new THREE.Vector3(0, BODY_MID, 0)],
+      [new THREE.Quaternion().setFromAxisAngle(Z_AXIS, roll), new THREE.Vector3(0, BODY_MID, 0)],
+      [new THREE.Quaternion().setFromAxisAngle(Z_AXIS, tip), new THREE.Vector3(-Math.sign(tip) * BODY_HALF_W, 0, 0)],
+    ];
+    // compose p -> R(p - c) + c for each step; the body's own rotation has no offset
+    const q = new THREE.Quaternion();
+    const off = new THREE.Vector3();
+    for (const [r, c] of steps) {
+      // new transform = old ∘ step: offset += oldQ * (c - r*c)
+      const d = c.clone().sub(c.clone().applyQuaternion(r)).applyQuaternion(q);
+      off.add(d);
+      q.multiply(r);
+    }
+    q.multiply(qBody);
+    this.rig.quaternion.copy(qYaw).multiply(q);
+    off.applyQuaternion(qYaw);
+    this.rig.position.add(off);
   }
 
   private updateProps(dt: number, t: number, c: Partial<Record<Channel, number>>, sideFold: number, accelY: number, yawVel: number, leanVel: number, swish: number) {

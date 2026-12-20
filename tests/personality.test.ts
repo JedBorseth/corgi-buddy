@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BIG_AFTER, DOG_CLIPS, FidgetScheduler, TRICK_CLIPS, type FidgetContext } from "../src/character/personality";
-import { hatOn } from "../src/ui/settings";
+import { BIG, BIG_AFTER, DOG_CLIPS, FidgetScheduler, HAT_MIN_WEAR, TRICK_CLIPS, type Fidget, type FidgetContext } from "../src/character/personality";
+import { hatAllowed, loadSettings } from "../src/ui/settings";
 import { envelope, shapeKeys } from "../src/character/motion";
 
 /** Deterministic LCG so the scheduler tests are reproducible. */
@@ -10,7 +10,7 @@ function seeded(seed = 1) {
 }
 
 function run(sched: FidgetScheduler, ctx: FidgetContext, until = 600) {
-  const out: { t: number; f: string }[] = [];
+  const out: { t: number; f: Fidget }[] = [];
   for (let t = 0; t < until; t += 0.1) {
     const f = sched.tick(t, ctx);
     if (f) out.push({ t, f });
@@ -26,8 +26,8 @@ describe("FidgetScheduler", () => {
     expect(events.length).toBeGreaterThan(40);
     for (let i = 1; i < events.length; i++) {
       expect(events[i].f).not.toBe(events[i - 1].f);
-      expect(events[i].t - events[i - 1].t).toBeGreaterThanOrEqual(5.9);
-      expect(events[i].t - events[i - 1].t).toBeLessThanOrEqual(14.2);
+      expect(events[i].t - events[i - 1].t).toBeGreaterThanOrEqual(3.9);
+      expect(events[i].t - events[i - 1].t).toBeLessThanOrEqual(9.2); // left alone: every 4-9 s
     }
     expect(events[0].t).toBeGreaterThanOrEqual(7);
   });
@@ -37,13 +37,32 @@ describe("FidgetScheduler", () => {
     expect(kinds.size).toBeGreaterThanOrEqual(10);
   });
 
-  const BIG = ["peekaboo", "spin", "dance", "chase", "sneeze", "hiccup", "dive"];
-
   it("saves the big tricks for when he has been left alone a while", () => {
     const busy = run(new FidgetScheduler(seeded(11)), { ...idle, idleFor: BIG_AFTER - 1 }, 2000).map((e) => e.f);
     for (const k of busy) expect(BIG).not.toContain(k);
+    const gaps = run(new FidgetScheduler(seeded(11)), { ...idle, idleFor: BIG_AFTER - 1 }, 2000).map((e) => e.t);
+    for (let i = 1; i < gaps.length; i++) expect(gaps[i] - gaps[i - 1]).toBeGreaterThanOrEqual(5.9);
     const alone = new Set(run(new FidgetScheduler(seeded(11)), { ...idle, idleFor: BIG_AFTER + 1 }, 4000).map((e) => e.f));
-    expect(BIG.filter((k) => alone.has(k)).length).toBeGreaterThanOrEqual(5);
+    expect(BIG.filter((k) => alone.has(k)).length).toBeGreaterThanOrEqual(12);
+  });
+
+  it("does mostly tricks once you're not using him", () => {
+    const alone = run(new FidgetScheduler(seeded(21)), { ...idle, idleFor: BIG_AFTER + 1 }, 4000).map((e) => e.f);
+    const share = alone.filter((k) => BIG.includes(k)).length / alone.length;
+    expect(share).toBeGreaterThan(0.6);
+  });
+
+  it("puts the hat on only when allowed and not already wearing it", () => {
+    const alone = { ...idle, idleFor: BIG_AFTER + 1 };
+    expect(run(new FidgetScheduler(seeded(2)), alone, 4000).map((e) => e.f)).not.toContain("hatOn");
+    expect(run(new FidgetScheduler(seeded(2)), { ...alone, hatAllowed: true }, 4000).map((e) => e.f)).toContain("hatOn");
+    expect(run(new FidgetScheduler(seeded(2)), { ...alone, hatAllowed: true, hat: true }, 4000).map((e) => e.f)).not.toContain("hatOn");
+  });
+
+  it("keeps the hat on for a while before taking it off", () => {
+    const worn = { ...idle, hat: true, hatAllowed: true };
+    expect(run(new FidgetScheduler(seeded(6)), { ...worn, hatWornFor: HAT_MIN_WEAR - 1 }, 3000).map((e) => e.f)).not.toContain("hatOff");
+    expect(run(new FidgetScheduler(seeded(6)), { ...worn, hatWornFor: HAT_MIN_WEAR + 1 }, 3000).map((e) => e.f)).toContain("hatOff");
   });
 
   it("only adjusts the hat when wearing it, and only waves when you are around", () => {
@@ -99,8 +118,8 @@ describe("DOG_CLIPS / TRICK_CLIPS", () => {
     for (const [name, clip] of Object.entries({ ...DOG_CLIPS, ...TRICK_CLIPS })) {
       for (const [ch, track] of Object.entries(clip.tracks)) {
         const keys = track as [number, number][];
-        // a spin may end any number of whole turns round: that is the same pose
-        const end = ch === "spin" ? Math.abs(Math.sin(keys[keys.length - 1][1] / 2)) : Math.abs(keys[keys.length - 1][1]);
+        // a spin/flip/cartwheel may end any number of whole turns round: that is the same pose
+        const end = ["spin", "flip", "roll"].includes(ch) ? Math.abs(Math.sin(keys[keys.length - 1][1] / 2)) : Math.abs(keys[keys.length - 1][1]);
         expect(Math.abs(keys[0][1]), `${name}.${ch} start`).toBeLessThan(1e-3);
         expect(end, `${name}.${ch} end`).toBeLessThan(1e-3);
       }
@@ -111,20 +130,41 @@ describe("DOG_CLIPS / TRICK_CLIPS", () => {
     const end = (k: [number, number][]) => k[k.length - 1][1];
     expect(end(TRICK_CLIPS.spin.tracks.spin as [number, number][])).toBeCloseTo(Math.PI * 2);
     expect(end(TRICK_CLIPS.chase.tracks.spin as [number, number][])).toBeCloseTo(Math.PI * 4);
+    expect(end(TRICK_CLIPS.backflip.tracks.flip as [number, number][])).toBeCloseTo(-Math.PI * 2);
+    expect(end(TRICK_CLIPS.cartwheel.tracks.roll as [number, number][])).toBeCloseTo(Math.PI * 2);
+  });
+
+  it("the bubblegum bubble pops (drops suddenly from full)", () => {
+    const k = TRICK_CLIPS.bubblegum.tracks.gum as [number, number][];
+    const i = k.findIndex(([, v]) => v === 1);
+    expect(k[i + 1][1]).toBe(0);
+    expect(k[i + 1][0] - k[i][0]).toBeLessThan(0.05);
   });
 });
 
-describe("hatOn", () => {
+describe("hatAllowed", () => {
   const at = (m: number, d: number) => new Date(2026, m, d, 12);
-  it("auto wears the hat Dec 1 to Jan 6", () => {
-    expect(hatOn({ hat: "auto" }, at(10, 30))).toBe(false);
-    expect(hatOn({ hat: "auto" }, at(11, 1))).toBe(true);
-    expect(hatOn({ hat: "auto" }, at(11, 25))).toBe(true);
-    expect(hatOn({ hat: "auto" }, at(0, 6))).toBe(true);
-    expect(hatOn({ hat: "auto" }, at(0, 7))).toBe(false);
+  it("holidays: Dec 1 to Jan 6", () => {
+    expect(hatAllowed({ hat: "holidays" }, at(10, 30))).toBe(false);
+    expect(hatAllowed({ hat: "holidays" }, at(11, 1))).toBe(true);
+    expect(hatAllowed({ hat: "holidays" }, at(11, 25))).toBe(true);
+    expect(hatAllowed({ hat: "holidays" }, at(0, 6))).toBe(true);
+    expect(hatAllowed({ hat: "holidays" }, at(0, 7))).toBe(false);
   });
-  it("on/off override the calendar", () => {
-    expect(hatOn({ hat: "on" }, at(6, 4))).toBe(true);
-    expect(hatOn({ hat: "off" }, at(11, 25))).toBe(false);
+  it("any time / never override the calendar", () => {
+    expect(hatAllowed({ hat: "anytime" }, at(6, 4))).toBe(true);
+    expect(hatAllowed({ hat: "off" }, at(11, 25))).toBe(false);
+  });
+  it("migrates the old always-on settings", () => {
+    const store: Record<string, string> = {};
+    const g = globalThis as { localStorage?: unknown };
+    const prev = g.localStorage;
+    g.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
+    try {
+      for (const [old, now] of [["auto", "holidays"], ["on", "anytime"], ["off", "off"], ["bogus", "holidays"]]) {
+        store["corgi.settings.v1"] = JSON.stringify({ hat: old });
+        expect(loadSettings().hat).toBe(now);
+      }
+    } finally { g.localStorage = prev; }
   });
 });

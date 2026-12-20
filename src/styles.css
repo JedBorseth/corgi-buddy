@@ -83,8 +83,9 @@ kbd {
 [data-open="false"], [data-open="false"] * { pointer-events: none !important; }
 
 /* ---------------------------------------------------------------- stage */
-/* 380 tall: the bottom 300 px frame Corgi, the top 80 px are headroom for his hat, jumps and the lightbulb */
-.stage { position: absolute; bottom: 0; width: 270px; height: 380px; z-index: 0; }
+/* 330x380: the bottom 270x300 px (at the docked edge) frame Corgi; the rest is room on top and toward
+   the screen centre for his hat, jumps, cartwheels and the lightbulb (see Corgi.resize) */
+.stage { position: absolute; bottom: 0; width: 330px; height: 380px; z-index: 0; }
 .dock-right .stage { right: 0; }
 .dock-left .stage { left: 0; }
 .stage { overflow: hidden; }
@@ -99,6 +100,8 @@ kbd {
   box-shadow: var(--shadow); transition: opacity 0.3s;
 }
 .loading.done { opacity: 0; }
+.dock-right .loading { left: calc(50% + 30px); }
+.dock-left .loading { left: calc(50% - 30px); }
 
 /* hover tools: a slim vertical pill on the inner side of Corgi */
 .tools {
@@ -106,8 +109,8 @@ kbd {
   background: color-mix(in srgb, var(--paper) 94%, transparent); border: 1px solid var(--line); border-radius: 99px; box-shadow: var(--shadow);
   opacity: 0; transform: scale(0.9); transition: opacity 0.18s var(--out), transform 0.25s var(--spring);
 }
-.dock-right .tools { left: 8px; transform-origin: right center; }
-.dock-left .tools { right: 8px; transform-origin: left center; }
+.dock-right .tools { left: 26px; transform-origin: right center; }
+.dock-left .tools { right: 26px; transform-origin: left center; }
 .stage.hover .tools { opacity: 1; transform: none; }
 .stage:not(.hover) .tools, .stage:not(.hover) .tools * { pointer-events: none !important; }
 .tool {
@@ -118,8 +121,8 @@ kbd {
 
 /* sleep */
 .zzz { position: absolute; top: 132px; width: 60px; height: 70px; opacity: 0; transition: opacity 0.6s; }
-.dock-right .zzz { left: 64px; }
-.dock-left .zzz { right: 64px; transform: scaleX(-1); }
+.dock-right .zzz { left: 124px; }
+.dock-left .zzz { right: 124px; transform: scaleX(-1); }
 .zzz.on { opacity: 1; }
 .zzz span {
   position: absolute; bottom: 0; left: 30px; font: 800 15px/1 "Inter Variable", sans-serif; color: var(--teal);

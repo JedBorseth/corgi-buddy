@@ -8,7 +8,7 @@ import { AssistantError, type Assistant, type ChatMessage } from "./assistant/ty
 import { escapeHtml, formatMessage, speakable } from "./ui/format";
 import { icons } from "./ui/icons";
 import { Sounds } from "./ui/sounds";
-import { hatOn, loadSettings, renderSettings, saveSettings, type Settings } from "./ui/settings";
+import { hatAllowed, loadSettings, renderSettings, saveSettings, type Settings } from "./ui/settings";
 import { TIPS, TipQueue, type Tip } from "./ui/tips";
 
 // ------------------------------------------------------------------ host bridge (Electron preload, or a browser stub)
@@ -145,8 +145,9 @@ const speakers = new Set<Speaker>();
 function balanced(text: string) {
   // a link still streaming in shows as its text until the URL is complete
   let t = text.replace(/\[([^\]]*)\]\([^)\s]*$/, "$1").replace(/\[([^\]]*)$/, "$1");
-  if ((t.match(/\*\*/g)?.length ?? 0) % 2) t += "**";
-  if ((t.replace(/\*\*/g, "").match(/\*/g)?.length ?? 0) % 2) t += "*";
+  // an opener with nothing after it yet is dropped (closing it would show a raw "****")
+  if ((t.match(/\*\*/g)?.length ?? 0) % 2) t = t.endsWith("**") ? t.slice(0, -2) : t + "**";
+  if ((t.replace(/\*\*/g, "").match(/\*/g)?.length ?? 0) % 2) t = t.endsWith("*") ? t.slice(0, -1) : t + "*";
   if ((t.match(/`/g)?.length ?? 0) % 2) t += "`";
   return t;
 }
@@ -154,11 +155,8 @@ const formatInline = (t: string) => formatMessage(balanced(t)).replace(/^<p>|<\/
 const announce = (text: string) => { srLive.textContent = ""; requestAnimationFrame(() => (srLive.textContent = text)); };
 
 // ------------------------------------------------------------------ dock / layout
-/** Santa hat on/off; the speech bubble moves up a little so it doesn't cover the hat. */
-function wearHat(on: boolean, animate = true) {
-  corgi.setHat(on, animate);
-  app.classList.toggle("hatted", on);
-}
+// Santa hat: Corgi decides when to wear it; the speech bubble moves up so it doesn't cover the hat
+corgi.onHatChange = (on) => app.classList.toggle("hatted", on);
 
 function applyDock(d: Dock) {
   settings.dock = d; saveSettings(settings);
@@ -552,7 +550,7 @@ function onSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   if (key === "dock") host.setDock(value as Dock);
   if (key === "size") host.setSize(value as Settings["size"]);
   if (key === "theme") applyTheme();
-  if (key === "hat") wearHat(hatOn(settings));
+  if (key === "hat") corgi.setHatAllowed(hatAllowed(settings));
   if (key === "sounds") { sounds.enabled = value as boolean; if (value) sounds.pop(); }
   if (key === "tips" && !value) tips.snooze(performance.now());
 }
@@ -567,6 +565,7 @@ function setTucked(t: boolean) {
   touch();
 }
 
+const NAP_AFTER_MS = 3 * 60_000;
 function sleep() {
   hideBubble();
   corgi.setMood("sleeping");
@@ -585,7 +584,11 @@ setInterval(() => {
   const now = performance.now();
   const idleFor = now - lastActivity;
   const calm = !chatOpen && !busy && !tucked && !dragging && corgi.getMood() === "idle";
-  if (settings.napWhenIdle && calm && idleFor > 60_000) { sleep(); return; }
+  // "using him": the big tricks wait until none of this has been true for a while (his own tip
+  // bubbles don't count, or a tip would hold the tricks back every time it shows)
+  corgi.setEngaged(chatOpen || !!busy || dragging || stage.classList.contains("hover"));
+  // naps only after a few quiet minutes: before that he entertains himself with tricks
+  if (settings.napWhenIdle && calm && idleFor > NAP_AFTER_MS) { sleep(); return; }
   if (settings.tips) {
     const tip = tips.next({ now, idleMs: idleFor, blocked: !calm || bubble.dataset.open === "true" });
     if (tip) showTip(tip);
@@ -686,7 +689,8 @@ function onCursor(p: { x: number; y: number }) {
   const r = stageRect();
   if (settings.followCursor) corgi.lookAtCanvasPoint(p.x - r.left, p.y - r.top);
   else corgi.lookAtCanvasPoint(r.width / 2, r.height * 0.1);
-  const near = Math.hypot(p.x - (r.left + r.width / 2), p.y - (r.top + r.height * 0.6)) < 260;
+  const cx = settings.dock === "right" ? r.right - 135 : r.left + 135; // Corgi sits in the docked-side 270 px
+  const near = Math.hypot(p.x - cx, p.y - (r.top + r.height * 0.6)) < 260;
   if (near && moved > 2) touch();
   else if (moved > 40 && corgi.getMood() !== "sleeping") lastActivity = Math.max(lastActivity, performance.now() - 50_000);
 }
@@ -711,9 +715,9 @@ async function boot() {
   corgi.start();
   corgi.play("enter");
   setTimeout(() => { corgi.play("greet"); sounds.thud(0.35); }, 650);
-  if (hatOn(settings)) setTimeout(() => wearHat(true), 1300);
-  // re-check hourly so "auto" puts it on / takes it off with the season
-  setInterval(() => { if (settings.hat === "auto") wearHat(hatOn(settings)); }, 3600_000);
+  corgi.setHatAllowed(hatAllowed(settings));
+  // re-check hourly so "holidays" follows the calendar
+  setInterval(() => corgi.setHatAllowed(hatAllowed(settings)), 3600_000);
   setTimeout(() => void say("Hi, I'm **Corgi**! I'll hang out down here on your taskbar. Click me whenever you need a hand.", [
     { label: "Say hello", primary: true, run: () => void send("Hello!") },
     { label: "Show me around", run: () => void send("Show me around") },
@@ -776,9 +780,9 @@ window.__corgiDemo = (step: string) => {
         break;
       }
       if (step.startsWith("play=")) { hideBubble(); corgi.play(step.slice(5) as Parameters<typeof corgi.play>[0]); break; }
-      if (step === "hat-on") { wearHat(true); break; }
-      if (step === "hat-off") { wearHat(false); break; }
-      if (step === "hat-now") { wearHat(true, false); break; }
+      if (step === "hat-on") { corgi.setHat(true); corgi.play("dressUp"); break; }
+      if (step === "hat-off") { corgi.setHat(false); corgi.play("undress"); break; }
+      if (step === "hat-now") { corgi.setHat(true, false); break; }
       if (step === "eureka") { corgi.eureka(); break; }
       if (step === "trick") { hideBubble(); corgi.trick(); break; }
       if (step.startsWith("mood=")) { hideBubble(); corgi.setMood(step.slice(5) as Parameters<typeof corgi.setMood>[0]); break; }

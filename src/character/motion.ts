@@ -75,7 +75,15 @@ export type Channel =
   /** Sideways shuffle in body widths' worth of units. */
   | "shiftX"
   /** Santa hat: wiggle/tilt (radians) and a hop off the head (units). */
-  | "hatTilt" | "hatHop";
+  | "hatTilt" | "hatHop"
+  /** Somersault about the box's centre (radians; negative goes over backwards, a full flip is 2π). */
+  | "flip"
+  /** Cartwheel roll about the box's centre (radians, a full turn is 2π). */
+  | "roll"
+  /** Tip onto the bottom edge nearest the screen centre (radians; teetering, not falling over). */
+  | "tip"
+  /** Bubblegum bubble size 0..1 (a sudden drop pops it). */
+  | "gum";
 
 /** Smooth 0..1..0 envelope: rises over `attack`, holds, falls over `release` before `dur`. */
 export function envelope(t: number, dur: number, attack: number, release: number) {
