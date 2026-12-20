@@ -2,16 +2,19 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Clip, ease, sampleTrack, spring, clamp, type Channel, type Spring } from "./motion";
+import { createTongueGeometry, createTongueMaterial } from "./tongue";
+import { DOG_CLIPS, FidgetScheduler, type DogClipName, type Reaction } from "./personality";
 
 export type Mood = "idle" | "listening" | "thinking" | "talking" | "sleeping" | "dragging";
 export type Dock = "left" | "right";
-export type ClipName = "greet" | "poke" | "nod" | "enter" | "yawn" | "cheer" | "land" | "land-soft";
+export type ClipName = "greet" | "poke" | "nod" | "enter" | "yawn" | "cheer" | "land" | "land-soft" | DogClipName;
+export type { Reaction } from "./personality";
 
 const DEG = Math.PI / 180;
 const FLOOR = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 /** Pre-authored one-shot animations. Values are offsets from the pose (squash is +/- around 1). */
-const CLIPS: Record<ClipName, Clip> = {
+const BASE_CLIPS = {
   greet: new Clip({
     squash: [[0, 0], [0.14, -0.1], [0.24, 0.09, ease.outQuad], [0.42, 0.02], [0.56, 0.05], [0.64, -0.12, ease.outQuad], [0.8, 0.04], [0.95, -0.01], [1.1, 0]],
     hop: [[0, 0], [0.16, 0], [0.42, 0.16, ease.outQuad], [0.64, 0, ease.inQuad], [1.1, 0]],
@@ -61,11 +64,13 @@ const CLIPS: Record<ClipName, Clip> = {
     squash: [[0, -0.08, ease.outQuad], [0.12, 0.03], [0.26, 0]],
     flapKick: [[0, 0.5], [0.06, 0]],
   }),
-};
+} satisfies Record<string, Clip>;
+
+const CLIPS: Record<ClipName, Clip> = { ...BASE_CLIPS, ...DOG_CLIPS };
 
 interface ActiveClip { clip: Clip; t: number; gain: number }
 
-interface FlapRig { node: THREE.Object3D; rest: THREE.Quaternion; s: Spring; gain: number; base: number; phase: number }
+interface FlapRig { node: THREE.Object3D; rest: THREE.Quaternion; s: Spring; gain: number; base: number; phase: number; kind: "front" | "back" | "ear" }
 
 export class Corgi {
   readonly renderer: THREE.WebGLRenderer;
@@ -100,6 +105,11 @@ export class Corgi {
   private lastHopY = 0;
   private lastHopV = 0;
   private flutterAt = 0;
+  private fidgets = new FidgetScheduler();
+  private lastCursorAt = -99;
+  private tiltSide = 1;
+  private tonguePivot: THREE.Group | null = null;
+  private paused = false;
   private ready = false;
   private frameBudget = 0;
   private visible = true;
@@ -189,7 +199,8 @@ export class Corgi {
     const flapDefs: [string, number, number][] = [["Flap_Front", 0.9, 0], ["Flap_Back", 1.15, 1.3], ["Flap_Left", 1.3, 2.1], ["Flap_Right", 1.2, 0.7]];
     for (const [n, gain, phase] of flapDefs) {
       const node = need(n);
-      this.flaps.push({ node, rest: node.quaternion.clone(), s: spring(0, 150 + phase * 30, 0.16), gain, base: 0, phase });
+      const kind = n.includes("Back") ? "back" : n.includes("Front") ? "front" : "ear";
+      this.flaps.push({ node, rest: node.quaternion.clone(), s: spring(0, 150 + phase * 30, 0.16), gain, base: 0, phase, kind });
     }
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -210,6 +221,7 @@ export class Corgi {
       if (mat.aoMap) mat.aoMapIntensity = 1.0;
       if (mat.normalMap) mat.normalScale.set(1, 1);
     });
+    this.buildTongue(model);
     this.ready = true;
     this.setDock(this.dock, true);
   }
@@ -223,13 +235,31 @@ export class Corgi {
   }
   setMood(m: Mood) {
     if (m === this.mood) return;
+    this.paused = false;
     this.mood = m;
     if (m === "sleeping") this.gazeOverride = null;
+    if (m === "listening") this.tiltSide = -this.tiltSide; // alternate the curious head-tilt side
   }
   getMood() { return this.mood; }
   play(name: ClipName, gain = 1) {
+    this.paused = false;
     if (name === "enter") this.clips = [];
+    // restarting a clip replaces the running copy instead of doubling it up
+    this.clips = this.clips.filter((c) => c.clip !== CLIPS[name]);
     this.clips.push({ clip: CLIPS[name], t: 0, gain });
+    this.fidgets.snooze(this.time);
+  }
+  /** Emotional reaction for the app to trigger (e.g. happy when a reply lands, curious on a question). */
+  react(kind: Reaction) {
+    const map: Record<Reaction, ClipName> = { happy: "happy", curious: "tilt", sad: "sad", surprised: "surprised" };
+    this.play(map[kind]);
+  }
+  /** Quick ear twitch on one of the side flaps (random side by default). */
+  flickEar(side?: "left" | "right") {
+    this.paused = false;
+    const ears = this.flaps.filter((f) => f.kind === "ear");
+    const pick = side ? ears.find((f) => f.node.name.toLowerCase().includes(side)) : ears[Math.floor(Math.random() * ears.length)];
+    pick?.s.kick(-7 - Math.random() * 3);
   }
   isPlaying(name: ClipName) { return this.clips.some((c) => c.clip === CLIPS[name]); }
   /** Jaw openness 0..1 from lip-sync or audio. */
@@ -238,6 +268,7 @@ export class Corgi {
 
   /** Point the eyes at a position given in canvas-relative CSS pixels (may be far outside the canvas). */
   lookAtCanvasPoint(x: number, y: number) {
+    this.lastCursorAt = this.time;
     this.gazeTarget = this.canvasToWorld(x, y, this.gazeTarget ?? new THREE.Vector3());
   }
   /** Temporarily look somewhere specific (e.g. the chat input); null returns to the cursor. */
@@ -281,7 +312,7 @@ export class Corgi {
       if (this.frameBudget < 1 / fps - 0.002) return;
       const step = this.frameBudget;
       this.frameBudget = 0;
-      this.update(step);
+      if (!this.paused) this.update(step);
       this.renderer.render(this.scene, this.camera);
     };
     loop();
@@ -292,6 +323,17 @@ export class Corgi {
     if (!this.ready) return;
     this.update(dt);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Capture hook: hold a clip at time `t` (springs pre-settled) until the next play/setMood call. */
+  debugPose(name: ClipName | null, t: number) {
+    this.paused = false;
+    this.nextBlink = this.time + 100;
+    this.fidgets.snooze(this.time, 100, 0);
+    this.clips = name ? [{ clip: CLIPS[name], t: Math.max(0, t - 0.6), gain: 1 }] : [];
+    for (let i = 0; i < 36; i++) this.update(1 / 60);
+    this.renderer.render(this.scene, this.camera);
+    this.paused = true;
   }
 
   /** Look-dev hook: adjust tone mapping / exposure / environment live. */
@@ -335,10 +377,16 @@ export class Corgi {
     const m = this.mood;
     const sp = this.sp;
 
+    // ---- idle fidgets (look around, sniff, ear flick, tilt, blep, stretch, shake)
+    const fidget = this.fidgets.tick(t, { idle: m === "idle" && this.clips.length === 0, tucked: this.tucked, cursorActive: t - this.lastCursorAt < 3 });
+    if (fidget === "earFlick") this.flickEar();
+    else if (fidget) this.play(fidget);
+
     // ---- mood targets
     const sleeping = m === "sleeping";
     sp.bow.target = { idle: 0, listening: 0.06, thinking: -0.02, talking: 0.02, sleeping: 0.07, dragging: -0.04 }[m];
-    sp.lean.target = m === "thinking" ? Math.sin(t * 1.3) * 0.035 : sleeping ? 0.045 : m === "dragging" ? Math.sin(t * 7) * 0.05 : 0;
+    sp.lean.target = m === "thinking" ? Math.sin(t * 1.3) * 0.035 : sleeping ? 0.045 : m === "dragging" ? Math.sin(t * 7) * 0.05
+      : m === "listening" ? 0.065 * this.tiltSide : 0;
     sp.brows.target = { idle: 0, listening: 0.016, thinking: 0.008, talking: 0.006, sleeping: -0.006, dragging: 0.034 }[m];
     sp.browAsym.target = m === "thinking" ? 0.016 : 0;
     sp.eyesOpen.target = sleeping ? 0.07 : m === "dragging" ? 1.12 : 1;
@@ -380,14 +428,20 @@ export class Corgi {
     if (m === "thinking" && t > this.flutterAt) { this.flutterAt = t + 0.5 + Math.random() * 0.6; this.kickFlaps(2.2); }
     if (m === "dragging" && t > this.flutterAt) { this.flutterAt = t + 0.12 + Math.random() * 0.15; this.kickFlaps(5); }
     const tmpQ = new THREE.Quaternion();
+    const twistQ = new THREE.Quaternion();
     const axis = new THREE.Vector3(1, 0, 0);
+    const up = new THREE.Vector3(0, 1, 0);
+    const wag = c.wag ?? 0;
     for (const f of this.flaps) {
       f.s.kick((-clamp(a, -60, 60) * 0.004 + kick * 3.2) * f.gain * dt * 60);
       f.s.update(dt);
       const sway = Math.sin(t * (sleeping ? 0.6 : 1.1) + f.phase) * (sleeping ? 0.01 : 0.022);
-      const angle = f.s.value + sway + sp.flapPerk.value * (f.node.name.includes("Left") || f.node.name.includes("Right") ? 1 : 0.5);
+      let angle = f.s.value + sway + sp.flapPerk.value * (f.kind === "ear" ? 1 : 0.5);
+      if (f.kind === "ear") angle += c.ears ?? 0;
+      if (f.kind === "back") angle += wag;
       tmpQ.setFromAxisAngle(axis, angle);
       f.node.quaternion.copy(f.rest).multiply(tmpQ);
+      if (f.kind === "back" && wag) f.node.quaternion.multiply(twistQ.setFromAxisAngle(up, wag * 1.3)); // tail swish (sideways reads best from the front)
     }
 
     // ---- jaw
@@ -395,11 +449,19 @@ export class Corgi {
     sp.jaw.target = clamp(jawTarget + (c.jaw ?? 0), 0, 1);
     this.jaw.rotation.x = Math.max(0, sp.jaw.value) * 0.6;
 
+    // ---- tongue (hangs over the jaw's lip when panting / blepping)
+    if (this.tonguePivot) {
+      const e = clamp(c.tongue ?? 0, 0, 1.2);
+      this.tonguePivot.visible = e > 0.01;
+      this.tonguePivot.scale.set(0.55 + 0.45 * Math.min(1, e), Math.max(0.001, e), 1);
+      this.tonguePivot.rotation.x = -0.12 * e + Math.sin(t * 22.6) * 0.025 * e * (sp.jaw.value > 0.2 ? 1 : 0);
+    }
+
     // ---- brows
     const browLift = sp.brows.value + (c.brows ?? 0);
     const towardCam = this.dock === "right" ? 1 : 0;
     this.brows.forEach((b, i) => {
-      const asym = (i === towardCam ? 1 : -0.4) * sp.browAsym.value;
+      const asym = (i === towardCam ? 1 : -0.4) * (sp.browAsym.value + (c.browAsym ?? 0));
       b.node.position.y = b.restY + browLift + asym;
     });
 
@@ -419,9 +481,35 @@ export class Corgi {
       pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
     }
     const lim = 0.42;
-    sp.yaw.target = clamp(yaw, -lim, lim);
-    sp.pitch.target = clamp(pitch + happy * 0.12, -0.3, 0.26);
+    sp.yaw.target = clamp(yaw + (c.lookX ?? 0), -lim, lim);
+    sp.pitch.target = clamp(pitch + happy * 0.12 + (c.lookY ?? 0), -0.3, 0.26);
     for (const e of this.eyes) e.look.rotation.set(-sp.pitch.value, sp.yaw.value, 0, "YXZ");
+  }
+
+  /**
+   * A second tongue that hangs from the jaw's top edge (the "lower lip"). It grows out of the mouth
+   * slit, so it never has to pass through the cardboard. The original tongue stays inside the cavity
+   * and is seen while talking.
+   */
+  private buildTongue(model: THREE.Object3D) {
+    const mat = createTongueMaterial([FLOOR]);
+    const inner = model.getObjectByName("Tongue") as THREE.Mesh | undefined;
+    if (inner?.isMesh) {
+      // tuck the in-mouth tongue lower and further back so it reads as a soft shape inside the mouth
+      const m = mat.clone(); m.color.setRGB(0.5, 0.09, 0.12); inner.material = m;
+      inner.position.z -= 0.03; inner.position.y -= 0.012; inner.scale.set(0.8, 0.8, 0.9);
+    }
+    const pivot = new THREE.Group();
+    pivot.name = "Tongue_Pivot";
+    pivot.position.set(0, 0.149, 0.0055);   // jaw-local: the lip (top edge of the jaw flap), at its outer face
+    const hang = new THREE.Mesh(createTongueGeometry(), mat);
+    hang.name = "Tongue_Out";
+    hang.position.z = 0.006;
+    hang.castShadow = true;
+    pivot.add(hang);
+    pivot.visible = false;
+    this.jaw.add(pivot);
+    this.tonguePivot = pivot;
   }
 
   private kickFlaps(strength: number) {
