@@ -6,9 +6,18 @@ export interface Settings {
   napWhenIdle: boolean;
   tips: boolean;
   theme: "system" | "light" | "dark";
+  /** Santa hat: auto wears it through the holidays (Dec 1 - Jan 6). */
+  hat: "auto" | "on" | "off";
 }
 
-export const DEFAULTS: Settings = { dock: "right", size: "medium", sounds: true, followCursor: true, napWhenIdle: true, tips: true, theme: "system" };
+export const DEFAULTS: Settings = { dock: "right", size: "medium", sounds: true, followCursor: true, napWhenIdle: true, tips: true, theme: "system", hat: "auto" };
+
+/** Whether the Santa hat should be on right now. */
+export function hatOn(s: Pick<Settings, "hat">, now = new Date()) {
+  if (s.hat !== "auto") return s.hat === "on";
+  const m = now.getMonth(), d = now.getDate();
+  return m === 11 || (m === 0 && d <= 6);
+}
 const KEY = "corgi.settings.v1";
 
 export function loadSettings(): Settings {
@@ -58,6 +67,7 @@ export function renderSettings(root: HTMLElement, s: Settings, onChange: Change,
       ${row("Sit on", "Drag me anywhere along the taskbar too", seg("dock", [["left", "Left"], ["right", "Right"]]))}
       ${row("Size", "", seg("size", [["small", "S"], ["medium", "M"], ["large", "L"]]))}
       ${row("Theme", "", seg("theme", [["system", "Auto"], ["light", "Light"], ["dark", "Dark"]]))}
+      ${row("Santa hat", "Auto wears it for the holidays", seg("hat", [["auto", "Auto"], ["on", "On"], ["off", "Off"]]))}
     </div>
     <div class="set-group">
       <div class="set-label">Behaviour</div>

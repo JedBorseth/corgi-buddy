@@ -15,6 +15,7 @@ export const icons = {
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9"/>', 14),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14),
   down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>', 16),
+  sparkle: svg('<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>'),
   compose: svg('<path d="M12 20h8"/><path d="M16.4 3.6a2 2 0 0 1 2.9 2.9L8 17.8 4 19l1.2-4z"/>'),
   terminal: svg('<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/>'),
   box: svg('<path d="M3.5 8L12 4l8.5 4-8.5 4-8.5-4z"/><path d="M3.5 8v8.5L12 20.5l8.5-4V8M12 12v8.5"/>', 22),

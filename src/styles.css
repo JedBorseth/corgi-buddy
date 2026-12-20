@@ -83,7 +83,8 @@ kbd {
 [data-open="false"], [data-open="false"] * { pointer-events: none !important; }
 
 /* ---------------------------------------------------------------- stage */
-.stage { position: absolute; bottom: 0; width: 270px; height: 300px; }
+/* 380 tall: the bottom 300 px frame Corgi, the top 80 px are headroom for his hat, jumps and the lightbulb */
+.stage { position: absolute; bottom: 0; width: 270px; height: 380px; z-index: 0; }
 .dock-right .stage { right: 0; }
 .dock-left .stage { left: 0; }
 .stage { overflow: hidden; }
@@ -101,7 +102,7 @@ kbd {
 
 /* hover tools: a slim vertical pill on the inner side of Corgi */
 .tools {
-  position: absolute; top: 74px; display: flex; flex-direction: column; gap: 4px; padding: 4px;
+  position: absolute; top: 154px; display: flex; flex-direction: column; gap: 4px; padding: 4px;
   background: color-mix(in srgb, var(--paper) 94%, transparent); border: 1px solid var(--line); border-radius: 99px; box-shadow: var(--shadow);
   opacity: 0; transform: scale(0.9); transition: opacity 0.18s var(--out), transform 0.25s var(--spring);
 }
@@ -116,7 +117,7 @@ kbd {
 .tool:hover { background: var(--kraft-wash); color: var(--kraft-strong); }
 
 /* sleep */
-.zzz { position: absolute; top: 52px; width: 60px; height: 70px; opacity: 0; transition: opacity 0.6s; }
+.zzz { position: absolute; top: 132px; width: 60px; height: 70px; opacity: 0; transition: opacity 0.6s; }
 .dock-right .zzz { left: 64px; }
 .dock-left .zzz { right: 64px; transform: scaleX(-1); }
 .zzz.on { opacity: 1; }
@@ -357,3 +358,7 @@ kbd {
 .msg a { color: inherit; text-decoration: underline; text-decoration-color: var(--kraft); text-underline-offset: 2px; word-break: break-word; }
 .msg a:hover { text-decoration-thickness: 2px; }
 .msg.error { border-color: color-mix(in srgb, var(--kraft) 55%, transparent); }
+
+.hatted .bubble { bottom: 322px; }
+/* the chat card and bubble float above Corgi's headroom (a tall hat can reach behind them) */
+.bubble, .card { z-index: 2; }

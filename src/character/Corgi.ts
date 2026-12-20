@@ -3,14 +3,17 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Clip, ease, sampleTrack, spring, clamp, type Channel, type Spring } from "./motion";
 import { createTongueGeometry, createTongueMaterial } from "./tongue";
-import { DOG_CLIPS, FidgetScheduler, type DogClipName, type Reaction } from "./personality";
+import { DOG_CLIPS, FidgetScheduler, TRICK_CLIPS, type DogClipName, type Reaction } from "./personality";
+import { Bulb, Magnifier, SantaHat } from "./props";
 
-export type Mood = "idle" | "listening" | "thinking" | "talking" | "sleeping" | "dragging";
+export type Mood = "idle" | "listening" | "thinking" | "searching" | "talking" | "sleeping" | "dragging";
 export type Dock = "left" | "right";
 export type ClipName = "greet" | "poke" | "nod" | "enter" | "yawn" | "cheer" | "land" | "land-soft" | DogClipName;
 export type { Reaction } from "./personality";
 
 const DEG = Math.PI / 180;
+/** Canvas height (css px) that frames Corgi himself; extra height is headroom above. */
+const FRAME_H = 300;
 const FLOOR = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 /** Pre-authored one-shot animations. Values are offsets from the pose (squash is +/- around 1). */
@@ -66,11 +69,26 @@ const BASE_CLIPS = {
   }),
 } satisfies Record<string, Clip>;
 
-const CLIPS: Record<ClipName, Clip> = { ...BASE_CLIPS, ...DOG_CLIPS };
+const CLIPS: Record<ClipName, Clip> = { ...BASE_CLIPS, ...DOG_CLIPS, ...TRICK_CLIPS };
+
+/** Tricks the "do a trick" button picks from. */
+const SHOW_TRICKS: ClipName[] = ["spin", "dance", "peekaboo", "chase", "dive", "wave", "sneeze", "shake"];
+
+/** Box geometry from the model (top rim height). */
+const RIM_Y = 0.86;
+// With the hat on, the front and back flaps fold shut and the hat sits on them; the side flaps stay
+// up as ears. (Sat down in the open box, the front wall hid it from the camera.)
+const HAT_Y = RIM_Y + 0.085;
 
 interface ActiveClip { clip: Clip; t: number; gain: number }
 
-interface FlapRig { node: THREE.Object3D; rest: THREE.Quaternion; s: Spring; gain: number; base: number; phase: number; kind: "front" | "back" | "ear" }
+interface FlapRig {
+  node: THREE.Object3D; rest: THREE.Quaternion; restPos: THREE.Vector3; s: Spring; gain: number; base: number; phase: number;
+  kind: "front" | "back" | "ear";
+  /** Extra hinge angle that folds this flap flat over the opening. */
+  closeAngle: number;
+  side: -1 | 0 | 1;
+}
 
 export class Corgi {
   readonly renderer: THREE.WebGLRenderer;
@@ -114,12 +132,30 @@ export class Corgi {
   private frameBudget = 0;
   private visible = true;
 
+  // props
+  private hat: SantaHat | null = null;
+  private hatOn = false;
+  private hatDropT = -1;     // >= 0 while the hat falls onto his head
+  private hatLeaveT = -1;    // >= 0 while it flies off
+  private magnifier: Magnifier | null = null;
+  private bulb: Bulb | null = null;
+  private bulbT = -1;
+  private lastYaw = 0;
+  private lastLean = 0;
+  private lastInteractAt = 0;
+  private nextGestureAt = 0;
+  private nextSaccadeAt = 3;
+  private sacc = { x: 0, y: 0 };
+  private nextTwitchAt = 5;
+  private baseX = -0.09;
+
   // smoothed channels
   private sp = {
     bow: spring(0, 70, 0.8), lean: spring(0, 60, 0.8), turn: spring(0, 40, 0.9), brows: spring(0, 120, 0.7),
     browAsym: spring(0, 90, 0.8), sink: spring(0, 55, 0.62), eyesOpen: spring(1, 400, 1), happy: spring(0, 90, 1),
     jaw: spring(0, 900, 0.72), yaw: spring(0, 260, 1), pitch: spring(0, 260, 1), flapPerk: spring(0, 60, 0.7),
     squashMood: spring(0, 80, 0.9), shadow: spring(1, 60, 1),
+    lid: spring(0, 26, 1), hatLid: spring(0, 40, 1), hatScale: spring(0, 240, 0.48), search: spring(0, 130, 0.55),
   };
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -200,7 +236,11 @@ export class Corgi {
     for (const [n, gain, phase] of flapDefs) {
       const node = need(n);
       const kind = n.includes("Back") ? "back" : n.includes("Front") ? "front" : "ear";
-      this.flaps.push({ node, rest: node.quaternion.clone(), s: spring(0, 150 + phase * 30, 0.16), gain, base: 0, phase, kind });
+      const side = n.includes("Left") ? -1 : n.includes("Right") ? 1 : 0;
+      this.flaps.push({
+        node, rest: node.quaternion.clone(), restPos: node.position.clone(), s: spring(0, 150 + phase * 30, 0.16), gain, base: 0, phase, kind,
+        closeAngle: Corgi.closingAngle(node), side,
+      });
     }
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -222,6 +262,7 @@ export class Corgi {
       if (mat.normalMap) mat.normalScale.set(1, 1);
     });
     this.buildTongue(model);
+    this.buildProps();
     this.ready = true;
     this.setDock(this.dock, true);
   }
@@ -230,25 +271,59 @@ export class Corgi {
   setDock(dock: Dock, instant = false) {
     this.dock = dock;
     this.lights.scale.x = dock === "right" ? 1 : -1;
-    this.rig.position.x = dock === "right" ? -0.09 : 0.09;
+    this.baseX = dock === "right" ? -0.09 : 0.09;
+    this.rig.position.x = this.baseX;
+    if (this.hat) this.hat.side = dock === "right" ? -1 : 1; // tip flops away from the screen centre
     if (instant) this.sp.turn.snap(this.baseTurn());
   }
   setMood(m: Mood) {
     if (m === this.mood) return;
     this.paused = false;
     this.mood = m;
+    this.lastInteractAt = this.time;
     if (m === "sleeping") this.gazeOverride = null;
     if (m === "listening") this.tiltSide = -this.tiltSide; // alternate the curious head-tilt side
   }
   getMood() { return this.mood; }
-  play(name: ClipName, gain = 1) {
+  play(name: ClipName, gain = 1, fromIdle = false) {
     this.paused = false;
     if (name === "enter") this.clips = [];
     // restarting a clip replaces the running copy instead of doubling it up
     this.clips = this.clips.filter((c) => c.clip !== CLIPS[name]);
     this.clips.push({ clip: CLIPS[name], t: 0, gain });
-    this.fidgets.snooze(this.time);
+    if (!fromIdle) { this.fidgets.snooze(this.time); this.lastInteractAt = this.time; }
   }
+  /** Show off: a random trick (different from the last one). */
+  trick() {
+    const pool = SHOW_TRICKS.filter((n) => !this.isPlaying(n) && n !== this.lastTrick);
+    const pick = pool[Math.floor(Math.random() * pool.length)] ?? "spin";
+    this.lastTrick = pick;
+    this.play(pick);
+    return pick;
+  }
+  private lastTrick: ClipName | null = null;
+  /** "Got it!": lightbulb pops up and lights. */
+  eureka() {
+    this.paused = false;
+    this.bulbT = 0;
+    this.play("eureka");
+  }
+  /** Put the Santa hat on or take it off (animated: it drops onto his head / hops off). */
+  setHat(on: boolean, animate = true) {
+    if (on === this.hatOn || !this.hat) { this.hatOn = on; return; }
+    this.hatOn = on;
+    this.paused = false;
+    if (on) {
+      this.hatLeaveT = -1;
+      // animated: front/back flaps close first, then the hat drops onto them (see updateProps)
+      if (animate) this.hatDropT = 0; else { this.sp.hatScale.snap(1); this.sp.hatLid.snap(1); }
+    } else {
+      this.hatDropT = -1;
+      // animated: the hat hops off first, then the flaps open again
+      if (animate) this.hatLeaveT = 0; else { this.sp.hatScale.snap(0); this.sp.hatLid.snap(0); }
+    }
+  }
+  get wearingHat() { return this.hatOn; }
   /** Emotional reaction for the app to trigger (e.g. happy when a reply lands, curious on a question). */
   react(kind: Reaction) {
     const map: Record<Reaction, ClipName> = { happy: "happy", curious: "tilt", sad: "sad", surprised: "surprised" };
@@ -295,8 +370,16 @@ export class Corgi {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio * 1.25));
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    // Corgi is framed in the bottom FRAME_H css px; anything taller is headroom above him, so extend
+    // the frustum upward (off-axis) instead of zooming out: his size and floor position stay put.
+    const cam = this.camera;
+    const top0 = cam.near * Math.tan((cam.fov * DEG) / 2);
+    const frameH = Math.min(h, FRAME_H);
+    const right = top0 * (w / frameH);
+    const top = top0 + ((h - frameH) / frameH) * 2 * top0;
+    cam.aspect = w / h;
+    cam.projectionMatrix.makePerspective(-right, right, top, -top0, cam.near, cam.far);
+    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
   }
 
   start() {
@@ -306,7 +389,9 @@ export class Corgi {
       const dt = Math.min(this.clock.getDelta(), 1 / 15);
       if (!this.ready || !this.visible) return;
       // Throttle when calm to save GPU: 60 fps when animating, 30 idle, 20 asleep.
-      const fps = this.clips.length || this.mood === "talking" || this.mood === "dragging" || this.mood === "thinking" ? 60
+      const busy = this.clips.length || this.mood === "talking" || this.mood === "dragging" || this.mood === "thinking" || this.mood === "searching"
+        || this.bulbT >= 0 || this.hatDropT >= 0 || this.hatLeaveT >= 0 || Math.abs(this.sp.lid.velocity) > 0.01 || Math.abs(this.sp.hatLid.velocity) > 0.01 || Math.abs(this.sp.search.velocity) > 0.01;
+      const fps = busy ? 60
         : this.mood === "sleeping" ? 20 : 30;
       this.frameBudget += dt;
       if (this.frameBudget < 1 / fps - 0.002) return;
@@ -330,7 +415,7 @@ export class Corgi {
     this.paused = false;
     this.nextBlink = this.time + 100;
     this.fidgets.snooze(this.time, 100, 0);
-    this.clips = name ? [{ clip: CLIPS[name], t: Math.max(0, t - 0.6), gain: 1 }] : [];
+    this.clips = name && CLIPS[name] ? [{ clip: CLIPS[name], t: Math.max(0, t - 0.6), gain: 1 }] : [];
     for (let i = 0; i < 36; i++) this.update(1 / 60);
     this.renderer.render(this.scene, this.camera);
     this.paused = true;
@@ -348,6 +433,40 @@ export class Corgi {
 
   // ------------------------------------------------------------------ internals
   private baseTurn() { return this.dock === "right" ? -26 * DEG : 26 * DEG; }
+  /** +1 when the flap/side nearest the camera is local +x (depends on which way he's turned). */
+  private nearSide(): 1 | -1 { return this.dock === "right" ? 1 : -1; }
+
+  /** Hinge angle (about the flap's local X) that lays it flat over the opening, pointing inward. */
+  private static closingAngle(node: THREE.Object3D) {
+    const q = node.quaternion;
+    const u = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    const w = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const inward = new THREE.Vector3(-node.position.x, 0, -node.position.z).normalize();
+    // direction after rotating by a: cos(a)·u + sin(a)·w; horizontal when cos(a)·u.y + sin(a)·w.y = 0
+    const a0 = Math.atan2(-u.y, w.y);
+    let best = a0, bestDot = -Infinity;
+    for (const a of [a0, a0 + Math.PI, a0 - Math.PI]) {
+      const d = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(w, Math.sin(a));
+      const dot = d.dot(inward);
+      if (dot > bestDot || (Math.abs(dot - bestDot) < 1e-6 && Math.abs(a) < Math.abs(best))) { bestDot = dot; best = a; }
+    }
+    // normalise to (-π, π]
+    while (best > Math.PI) best -= Math.PI * 2;
+    while (best <= -Math.PI) best += Math.PI * 2;
+    return best;
+  }
+
+  private buildProps() {
+    this.hat = new SantaHat([FLOOR]);
+    this.hat.group.position.set(0, HAT_Y, 0);
+    this.hat.group.visible = false;
+    this.hat.side = this.dock === "right" ? -1 : 1;
+    this.magnifier = new Magnifier([FLOOR]);
+    this.magnifier.group.visible = false;
+    this.bulb = new Bulb([FLOOR]);
+    this.bulb.group.visible = false;
+    this.rig.add(this.hat.group, this.magnifier.group, this.bulb.group);
+  }
 
   private canvasToWorld(x: number, y: number, out: THREE.Vector3) {
     const r = this.canvas.getBoundingClientRect();
@@ -378,25 +497,42 @@ export class Corgi {
     const sp = this.sp;
 
     // ---- idle fidgets (look around, sniff, ear flick, tilt, blep, stretch, shake)
-    const fidget = this.fidgets.tick(t, { idle: m === "idle" && this.clips.length === 0, tucked: this.tucked, cursorActive: t - this.lastCursorAt < 3 });
+    const calm = m === "idle" && this.clips.length === 0;
+    const fidget = this.fidgets.tick(t, {
+      idle: calm, tucked: this.tucked, cursorActive: t - this.lastCursorAt < 3, idleFor: t - this.lastInteractAt, hat: this.hatOn,
+    });
     if (fidget === "earFlick") this.flickEar();
-    else if (fidget) this.play(fidget);
+    else if (fidget) this.play(fidget, 1, true);
+    // little signs of life between fidgets: a stray ear twitch
+    if (t > this.nextTwitchAt) {
+      this.nextTwitchAt = t + 4 + Math.random() * 6;
+      if (calm || m === "listening") { const ears = this.flaps.filter((f) => f.kind === "ear"); ears[Math.floor(Math.random() * ears.length)]?.s.kick(-3 - Math.random() * 2.5); }
+    }
+    // talking: punctuate with small nods and flap gestures
+    if (m === "talking" && t > this.nextGestureAt) {
+      this.nextGestureAt = t + 1.3 + Math.random() * 2.2;
+      if (!this.clips.some((x) => x.clip === CLIPS.gestureNear || x.clip === CLIPS.gestureFar)) this.play(Math.random() < 0.55 ? "gestureNear" : "gestureFar", 0.8 + Math.random() * 0.4, true);
+    }
 
     // ---- mood targets
     const sleeping = m === "sleeping";
-    sp.bow.target = { idle: 0, listening: 0.06, thinking: -0.02, talking: 0.02, sleeping: 0.07, dragging: -0.04 }[m];
+    sp.bow.target = { idle: 0, listening: 0.06, thinking: -0.02, searching: 0.03, talking: 0.02, sleeping: 0.07, dragging: -0.04 }[m];
     sp.lean.target = m === "thinking" ? Math.sin(t * 1.3) * 0.035 : sleeping ? 0.045 : m === "dragging" ? Math.sin(t * 7) * 0.05
       : m === "listening" ? 0.065 * this.tiltSide : 0;
-    sp.brows.target = { idle: 0, listening: 0.016, thinking: 0.008, talking: 0.006, sleeping: -0.006, dragging: 0.034 }[m];
+    sp.brows.target = { idle: 0, listening: 0.016, thinking: 0.008, searching: 0.024, talking: 0.006, sleeping: -0.006, dragging: 0.034 }[m];
     sp.browAsym.target = m === "thinking" ? 0.016 : 0;
     sp.eyesOpen.target = sleeping ? 0.07 : m === "dragging" ? 1.12 : 1;
     sp.flapPerk.target = sleeping ? 0.28 : m === "listening" ? -0.12 : m === "dragging" ? -0.1 : 0;
     sp.sink.target = this.tucked ? 0.5 : 0;
     sp.squashMood.target = m === "dragging" ? 0.07 : 0;
+    sp.lid.target = sleeping ? 1 : 0;           // closes up for a nap
+    sp.search.target = m === "searching" ? 1 : 0;
 
     // body follows the cursor a little
     let gazeYaw = 0;
-    const gaze = this.gazeOverride ?? (sleeping ? null : this.gazeTarget);
+    // while searching, the eyes follow the magnifying glass
+    const magGaze = this.magnifier && sp.search.value > 0.35 ? this.magnifier.group.getWorldPosition(new THREE.Vector3()) : null;
+    const gaze = magGaze ?? this.gazeOverride ?? (sleeping ? null : this.gazeTarget);
     if (gaze) gazeYaw = clamp(Math.atan2(gaze.x, gaze.z), -0.8, 0.8);
     sp.turn.target = this.baseTurn() + (m === "dragging" ? 0 : (gazeYaw - this.baseTurn()) * 0.22);
 
@@ -409,8 +545,14 @@ export class Corgi {
     const hop = c.hop ?? 0;
     const sink = sp.sink.value;
     this.rig.position.y = hop - sink;
+    this.rig.position.x = this.baseX + (c.shiftX ?? 0);
     this.rig.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
-    this.rig.rotation.set(sp.bow.value + (c.bow ?? 0) + talkBob, sp.turn.value + (c.turn ?? 0), sp.lean.value + (c.lean ?? 0), "YXZ");
+    const bodyYaw = sp.turn.value + (c.turn ?? 0) + (c.spin ?? 0);
+    const leanNow = sp.lean.value + (c.lean ?? 0);
+    this.rig.rotation.set(sp.bow.value + (c.bow ?? 0) + talkBob, bodyYaw, leanNow, "YXZ");
+    const dYaw = Math.atan2(Math.sin(bodyYaw - this.lastYaw), Math.cos(bodyYaw - this.lastYaw)); // unwrap: a finished spin jumps 2π → 0
+    const yawVel = dYaw / Math.max(dt, 1e-3), leanVel = (leanNow - this.lastLean) / Math.max(dt, 1e-3);
+    this.lastYaw = bodyYaw; this.lastLean = leanNow;
 
     // contact shadow shrinks as he leaves the ground or sinks out of view
     const air = Math.max(0, hop);
@@ -432,17 +574,35 @@ export class Corgi {
     const axis = new THREE.Vector3(1, 0, 0);
     const up = new THREE.Vector3(0, 1, 0);
     const wag = c.wag ?? 0;
+    // lid: side flaps fold in during the first half, front and back lay over them in the second
+    const lid = clamp(Math.max(sp.lid.value, c.lid ?? 0), 0, 1);
+    // hat on: front/back stay folded shut under it (it hops off before they reopen)
+    sp.hatLid.target = this.hat && (this.hatOn || this.hatLeaveT >= 0) ? 1 : 0;
+    sp.hatLid.update(dt);
+    const sideFold = ease.inOutSine(clamp(lid * 2, 0, 1));
+    const fbFold = ease.inOutSine(clamp(Math.max(lid * 2 - 1, sp.hatLid.value), 0, 1));
+    const near = this.nearSide();
+    const thinking = m === "thinking";
     for (const f of this.flaps) {
       f.s.kick((-clamp(a, -60, 60) * 0.004 + kick * 3.2) * f.gain * dt * 60);
       f.s.update(dt);
+      const fold = f.kind === "ear" ? sideFold : fbFold;
+      const live = 1 - fold * 0.85; // a folded flap only jiggles a little
       const sway = Math.sin(t * (sleeping ? 0.6 : 1.1) + f.phase) * (sleeping ? 0.01 : 0.022);
       let angle = f.s.value + sway + sp.flapPerk.value * (f.kind === "ear" ? 1 : 0.5);
-      if (f.kind === "ear") angle += c.ears ?? 0;
+      if (f.kind === "ear") angle += (c.ears ?? 0) + (f.side === near ? c.flapNear ?? 0 : c.flapFar ?? 0);
       if (f.kind === "back") angle += wag;
+      // thinking: the flaps drum in a rolling wave, like fingers on a desk
+      if (thinking) angle += Math.sin(t * 8.5 - f.phase * 1.9) * 0.11;
+      angle = angle * live + fold * f.closeAngle;
       tmpQ.setFromAxisAngle(axis, angle);
       f.node.quaternion.copy(f.rest).multiply(tmpQ);
-      if (f.kind === "back" && wag) f.node.quaternion.multiply(twistQ.setFromAxisAngle(up, wag * 1.3)); // tail swish (sideways reads best from the front)
+      if (f.kind === "back" && wag) f.node.quaternion.multiply(twistQ.setFromAxisAngle(up, wag * 1.3 * live)); // tail swish (sideways reads best from the front)
+      // front/back lie on top of the folded side flaps
+      f.node.position.y = f.restPos.y + (f.kind === "ear" ? 0 : fbFold * 0.021);
     }
+
+    this.updateProps(dt, t, c, sideFold, a, yawVel, leanVel, wag * fbFold);
 
     // ---- jaw
     const jawTarget = m === "talking" ? this.mouthInput : sleeping ? 0.06 + Math.max(0, Math.sin(t * 1.4)) * 0.05 : m === "dragging" ? 0.35 : 0;
@@ -480,10 +640,84 @@ export class Corgi {
       yaw = Math.atan2(d.x, d.z);
       pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
     }
+    // when the cursor has been still for a while, the eyes wander in little glances
+    if ((m === "idle" || m === "listening") && !this.gazeOverride && t - this.lastCursorAt > 4) {
+      if (t > this.nextSaccadeAt) {
+        this.nextSaccadeAt = t + 1.1 + Math.random() * 2.6;
+        this.sacc = Math.random() < 0.35 ? { x: 0, y: 0 } : { x: (Math.random() * 2 - 1) * 0.24, y: (Math.random() * 2 - 1) * 0.09 };
+      }
+    } else this.sacc = { x: 0, y: 0 };
     const lim = 0.42;
-    sp.yaw.target = clamp(yaw + (c.lookX ?? 0), -lim, lim);
-    sp.pitch.target = clamp(pitch + happy * 0.12 + (c.lookY ?? 0), -0.3, 0.26);
+    sp.yaw.target = clamp(yaw + (c.lookX ?? 0) + this.sacc.x, -lim, lim);
+    sp.pitch.target = clamp(pitch + happy * 0.12 + (c.lookY ?? 0) + this.sacc.y, -0.3, 0.26);
     for (const e of this.eyes) e.look.rotation.set(-sp.pitch.value, sp.yaw.value, 0, "YXZ");
+  }
+
+  private updateProps(dt: number, t: number, c: Partial<Record<Channel, number>>, sideFold: number, accelY: number, yawVel: number, leanVel: number, swish: number) {
+    const sp = this.sp;
+    // ---- Santa hat: sits on the folded front/back flaps; poofs away while the side flaps fold over
+    if (this.hat) {
+      const g = this.hat.group;
+      const sidesMoving = sideFold > 0.03 && sideFold < 0.97;
+      let y = HAT_Y;
+      let spinY = 0;
+      // the drop waits for the flaps to close under it
+      const waiting = this.hatDropT >= 0 && sp.hatLid.value < 0.9;
+      if (this.hatDropT >= 0 && !waiting) {
+        if (this.hatDropT === 0) sp.hatScale.snap(1);
+        this.hatDropT += dt;
+        const h = Math.max(0, 1 - this.hatDropT / 0.55);
+        y += 0.75 * h * h;
+        spinY = h * Math.PI;
+        if (h === 0) { this.hatDropT = -1; this.play("land-soft", 1, true); this.hat.kick(-3); }
+      }
+      if (this.hatLeaveT >= 0) {
+        this.hatLeaveT += dt;
+        y += 0.45 * Math.sin(Math.min(1, this.hatLeaveT / 0.4) * Math.PI / 2);
+        spinY = -this.hatLeaveT * 4;
+        if (this.hatLeaveT > 0.7) this.hatLeaveT = -1;
+      }
+      sp.hatScale.target = this.hatOn && !waiting && !sidesMoving && !(this.hatLeaveT > 0.18) ? 1 : 0;
+      sp.hatScale.update(dt);
+      const s = Math.max(0, sp.hatScale.value);
+      g.visible = s > 0.01 && !waiting;
+      g.scale.setScalar(s);
+      g.position.y = y + (c.hatHop ?? 0);
+      g.rotation.y = spinY;
+      this.hat.update(dt, accelY, yawVel, leanVel, c.hatTilt ?? 0, swish * 1.4);
+    }
+
+    // ---- magnifying glass: pops out beside him and sweeps back and forth in front of his face
+    if (this.magnifier) {
+      sp.search.update(dt);
+      const k = Math.max(0, sp.search.value);
+      const g = this.magnifier.group;
+      g.visible = k > 0.01;
+      if (g.visible) {
+        const n = this.nearSide();
+        g.scale.setScalar(k * 1.3);
+        g.position.set(n * 0.06 + Math.sin(t * 1.5) * 0.24, 0.6 + Math.sin(t * 3.0) * 0.045 + (1 - k) * -0.1, 0.5);
+        g.rotation.set(0, Math.sin(t * 1.5) * 0.25, -0.55 * n + Math.sin(t * 1.5 + 1) * 0.12);
+        this.magnifier.update(t);
+      }
+    }
+
+    // ---- lightbulb: pops up, flickers on, glows, then pops away
+    if (this.bulb) {
+      const g = this.bulb.group;
+      if (this.bulbT >= 0) {
+        this.bulbT += dt;
+        const bt = this.bulbT;
+        const appear = bt < 0.28 ? ease.outBack(bt / 0.28) : bt < 1.6 ? 1 : Math.max(0, 1 - ease.inQuad((bt - 1.6) / 0.25));
+        const flicker = bt < 0.3 ? 0 : bt < 0.62 ? (Math.sin(bt * 70) > 0.1 ? 1 : 0.15) : 1;
+        g.visible = appear > 0.01;
+        g.scale.setScalar(Math.max(0.001, appear) * 1.35);
+        g.position.set(-this.nearSide() * 0.34, 1.32 + Math.sin(bt * 5) * 0.012, 0.36);
+        g.rotation.z = this.nearSide() * 0.25 + Math.sin(bt * 6) * 0.05;
+        this.bulb.setGlow(flicker * Math.min(1, appear));
+        if (bt > 1.86) { this.bulbT = -1; g.visible = false; this.bulb.setGlow(0); }
+      } else g.visible = false;
+    }
   }
 
   /**

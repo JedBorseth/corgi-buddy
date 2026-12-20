@@ -34,10 +34,10 @@ fails to load, that one feature switches itself off.
 
 - **Click** Corgi to open the chat; **drag** him anywhere: he drops back onto the taskbar and faces the screen centre.
 - **Ctrl+Shift+Space** summons him and focuses the chat from anywhere.
-- Hover for quick tools: chat, tuck away (peeks from behind the taskbar), hide (tray icon brings him back).
+- Hover for quick tools: chat, a trick (sparkle), tuck away (peeks from behind the taskbar), hide (tray icon brings him back).
 - Chat header: pencil starts a new chat; the terminal button continues this conversation in Claude Code.
-- Settings (slider icon in the chat card): side, size, theme (auto/light/dark), cursor following, naps,
-  tips, sounds, stepping aside for fullscreen apps, and launch at startup.
+- Settings (slider icon in the chat card): side, size, theme (auto/light/dark), Santa hat (auto wears it
+  Dec 1 to Jan 6), cursor following, naps, tips, sounds, stepping aside for fullscreen apps, and launch at startup.
 - Corgi hides while a fullscreen game or video is in front and comes back when it closes. Summoning him
   with the shortcut or tray overrides that until the fullscreen app closes.
 - Multiple monitors: he remembers which display he was on and re-seats himself when the resolution,
@@ -63,6 +63,20 @@ Code: `electron/claude.ts` (finding, running and parsing the CLI) and `src/assis
 (the `Assistant` the chat uses). Lip sync follows the streamed text; for voice, `AudioMouth` in
 `src/character/lipsync.ts` drives the jaw from a WebAudio source.
 
+## Animations
+
+- **Idle:** something every 6 to 14 s. Small fidgets (look around, ear flick, sniff, head tilt, blep, yawn,
+  stretch, shake, waving a flap when your cursor is near, straightening his hat) play any time. The big
+  tricks wait until he has been left alone for 20 s: peekaboo (folds his lid shut, then pops open), spin,
+  dance, chasing his tail until he is dizzy, sneezing his hat off, hiccups, and diving into the floor.
+  Ears twitch at random, eyes wander when the cursor is still, and he gestures with a flap while talking.
+- **Working:** thinking drums the flaps in a rolling wave; searching or reading the web brings out a
+  magnifying glass that he sweeps across his face; the first words of an answer pop a lightbulb.
+- **Box folding:** naps fold the side flaps in and lay the front and back over them. With the hat on, the
+  front and back stay folded shut under it and the side flaps stay up as ears.
+- Capture steps for these (`scripts/capture.sh "trick:2000,eureka:600,..."`): `trick`, `eureka`, `hat-on`,
+  `hat-off`, `mood=searching`, `pose=<clip>@<seconds>` (see `window.__corgiDemo` in `src/main.ts`).
+
 ## Layout
 
 | Path | What |
@@ -73,7 +87,8 @@ Code: `electron/claude.ts` (finding, running and parsing the CLI) and `src/assis
 | `electron/claude.ts` | Claude Code CLI bridge: discovery, streaming runs, sessions, terminal handoff, persona |
 | `electron/preload.ts` | `window.corgiHost` bridge |
 | `src/character/Corgi.ts` | three.js scene, lighting, procedural animation (moods, clips, springs, lip sync, gaze) |
-| `src/character/personality.ts` | Dog clips (wag, pant, blep, tilt...) and the idle fidget scheduler |
+| `src/character/personality.ts` | Dog clips (wag, pant, blep, tilt...), tricks, and the idle fidget scheduler |
+| `src/character/props.ts` | Santa hat (skinned, springy tip), magnifying glass, lightbulb |
 | `src/main.ts` | Overlay controller: bubble, chat, settings, sleep/tuck, pointer handling |
 | `src/ui/*`, `src/styles.css` | UI pieces and styling |
 | `public/models/corgi.glb` | Real-time model (baked PBR textures) |

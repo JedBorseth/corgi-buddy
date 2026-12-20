@@ -65,7 +65,17 @@ export class Clip {
 
 export type Channel =
   | "hop" | "squash" | "bow" | "lean" | "turn" | "brows" | "browAsym" | "eyesOpen" | "happy" | "jaw" | "flapKick"
-  | "wag" | "tongue" | "ears" | "lookX" | "lookY";
+  | "wag" | "tongue" | "ears" | "lookX" | "lookY"
+  /** 0 open .. 1 lid folded shut (side flaps fold first, then front and back on top). */
+  | "lid"
+  /** Extra angle on the side flap nearest the screen centre / the far one (negative lifts it, like an arm). */
+  | "flapNear" | "flapFar"
+  /** Extra spin about the vertical axis (radians; a full trick is 2π). */
+  | "spin"
+  /** Sideways shuffle in body widths' worth of units. */
+  | "shiftX"
+  /** Santa hat: wiggle/tilt (radians) and a hop off the head (units). */
+  | "hatTilt" | "hatHop";
 
 /** Smooth 0..1..0 envelope: rises over `attack`, holds, falls over `release` before `dur`. */
 export function envelope(t: number, dur: number, attack: number, release: number) {

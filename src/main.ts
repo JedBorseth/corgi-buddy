@@ -8,7 +8,7 @@ import { AssistantError, type Assistant, type ChatMessage } from "./assistant/ty
 import { escapeHtml, formatMessage, speakable } from "./ui/format";
 import { icons } from "./ui/icons";
 import { Sounds } from "./ui/sounds";
-import { loadSettings, renderSettings, saveSettings, type Settings } from "./ui/settings";
+import { hatOn, loadSettings, renderSettings, saveSettings, type Settings } from "./ui/settings";
 import { TIPS, TipQueue, type Tip } from "./ui/tips";
 
 // ------------------------------------------------------------------ host bridge (Electron preload, or a browser stub)
@@ -42,7 +42,7 @@ const zzz = $("zzz"), loading = $("loading"), statusText = $("status-text"), car
 const setIcon = (id: string, svg: string) => { $(id).innerHTML = svg; };
 setIcon("bubble-close", icons.close); setIcon("settings-btn", icons.settings); setIcon("tuck-btn", icons.tuck);
 setIcon("close-btn", icons.close); setIcon("back-btn", icons.back); setIcon("mic-btn", icons.mic);
-setIcon("tool-chat", icons.chat); setIcon("tool-tuck", icons.tuck); setIcon("tool-hide", icons.hide);
+setIcon("tool-trick", icons.sparkle); setIcon("tool-chat", icons.chat); setIcon("tool-tuck", icons.tuck); setIcon("tool-hide", icons.hide);
 setIcon("scroll-down", icons.down); setIcon("new-btn", icons.compose); setIcon("term-btn", icons.terminal);
 empty.querySelector(".empty-badge")!.innerHTML = icons.box;
 
@@ -154,6 +154,12 @@ const formatInline = (t: string) => formatMessage(balanced(t)).replace(/^<p>|<\/
 const announce = (text: string) => { srLive.textContent = ""; requestAnimationFrame(() => (srLive.textContent = text)); };
 
 // ------------------------------------------------------------------ dock / layout
+/** Santa hat on/off; the speech bubble moves up a little so it doesn't cover the hat. */
+function wearHat(on: boolean, animate = true) {
+  corgi.setHat(on, animate);
+  app.classList.toggle("hatted", on);
+}
+
 function applyDock(d: Dock) {
   settings.dock = d; saveSettings(settings);
   app.classList.toggle("dock-right", d === "right");
@@ -371,8 +377,10 @@ async function send(text: string) {
   if (q.includes("?")) corgi.react("curious");
   const typing = document.createElement("div");
   typing.className = "typing"; typing.setAttribute("aria-label", "Corgi is thinking"); typing.innerHTML = '<i></i><i></i><i></i><span class="typing-label"></span>';
+  const sentAt = performance.now();
   const onStatus = (label: string | null) => {
     if (!label) return;
+    if (/search|reading/i.test(label)) { corgi.setMood("searching"); corgi.setGazeOverride(null); }
     typing.classList.add("labelled");
     typing.querySelector(".typing-label")!.textContent = label;
     if (el) { typing.remove(); thread.append(typing); } // working again after some text: show it below
@@ -389,7 +397,8 @@ async function send(text: string) {
       if (!el) {
         typing.remove(); el = addMessage("assistant", "", () => sp.text); sounds.receive();
         corgi.setMood("talking"); corgi.setGazeOverride(null);
-      }
+        if (performance.now() - sentAt > 1500) corgi.eureka(); // "got it!" after a real think, not on every quick reply
+      } else if (corgi.getMood() === "searching") corgi.setMood("talking");
       full += chunk;
       sp.push(chunk);
     }
@@ -424,7 +433,7 @@ async function send(text: string) {
   }
   if (busy === job) {
     busy = null;
-    if (["thinking", "talking", "listening"].includes(corgi.getMood())) corgi.setMood(document.activeElement === input ? "listening" : "idle");
+    if (["thinking", "searching", "talking", "listening"].includes(corgi.getMood())) corgi.setMood(document.activeElement === input ? "listening" : "idle");
     corgi.setGazeOverride(null);
     setChips();
     setSendState();
@@ -534,6 +543,7 @@ $("back-btn").addEventListener("click", () => setView("chat"));
 $("tuck-btn").addEventListener("click", () => setTucked(true));
 $("tool-chat").addEventListener("click", () => (chatOpen ? closeChat() : openChat()));
 $("tool-tuck").addEventListener("click", () => setTucked(true));
+$("tool-trick").addEventListener("click", () => { touch(); if (corgi.getMood() === "idle") corgi.trick(); });
 $("tool-hide").addEventListener("click", () => { closeChat(); hideBubble(); host.hide(); });
 
 function onSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -542,6 +552,7 @@ function onSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   if (key === "dock") host.setDock(value as Dock);
   if (key === "size") host.setSize(value as Settings["size"]);
   if (key === "theme") applyTheme();
+  if (key === "hat") wearHat(hatOn(settings));
   if (key === "sounds") { sounds.enabled = value as boolean; if (value) sounds.pop(); }
   if (key === "tips" && !value) tips.snooze(performance.now());
 }
@@ -675,7 +686,7 @@ function onCursor(p: { x: number; y: number }) {
   const r = stageRect();
   if (settings.followCursor) corgi.lookAtCanvasPoint(p.x - r.left, p.y - r.top);
   else corgi.lookAtCanvasPoint(r.width / 2, r.height * 0.1);
-  const near = Math.hypot(p.x - (r.left + r.width / 2), p.y - (r.top + r.height / 2)) < 260;
+  const near = Math.hypot(p.x - (r.left + r.width / 2), p.y - (r.top + r.height * 0.6)) < 260;
   if (near && moved > 2) touch();
   else if (moved > 40 && corgi.getMood() !== "sleeping") lastActivity = Math.max(lastActivity, performance.now() - 50_000);
 }
@@ -700,6 +711,9 @@ async function boot() {
   corgi.start();
   corgi.play("enter");
   setTimeout(() => { corgi.play("greet"); sounds.thud(0.35); }, 650);
+  if (hatOn(settings)) setTimeout(() => wearHat(true), 1300);
+  // re-check hourly so "auto" puts it on / takes it off with the season
+  setInterval(() => { if (settings.hat === "auto") wearHat(hatOn(settings)); }, 3600_000);
   setTimeout(() => void say("Hi, I'm **Corgi**! I'll hang out down here on your taskbar. Click me whenever you need a hand.", [
     { label: "Say hello", primary: true, run: () => void send("Hello!") },
     { label: "Show me around", run: () => void send("Show me around") },
@@ -762,6 +776,12 @@ window.__corgiDemo = (step: string) => {
         break;
       }
       if (step.startsWith("play=")) { hideBubble(); corgi.play(step.slice(5) as Parameters<typeof corgi.play>[0]); break; }
+      if (step === "hat-on") { wearHat(true); break; }
+      if (step === "hat-off") { wearHat(false); break; }
+      if (step === "hat-now") { wearHat(true, false); break; }
+      if (step === "eureka") { corgi.eureka(); break; }
+      if (step === "trick") { hideBubble(); corgi.trick(); break; }
+      if (step.startsWith("mood=")) { hideBubble(); corgi.setMood(step.slice(5) as Parameters<typeof corgi.setMood>[0]); break; }
       if (step.startsWith("ask=")) { hideBubble(); void send(step.slice(4)); break; }
       if (step === "new-chat") { newChat(); break; }
       if (step.startsWith("react=")) { hideBubble(); corgi.react(step.slice(6) as Parameters<typeof corgi.react>[0]); break; }
