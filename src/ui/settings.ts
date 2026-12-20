@@ -5,9 +5,10 @@ export interface Settings {
   followCursor: boolean;
   napWhenIdle: boolean;
   tips: boolean;
+  theme: "system" | "light" | "dark";
 }
 
-export const DEFAULTS: Settings = { dock: "right", size: "medium", sounds: true, followCursor: true, napWhenIdle: true, tips: true };
+export const DEFAULTS: Settings = { dock: "right", size: "medium", sounds: true, followCursor: true, napWhenIdle: true, tips: true, theme: "system" };
 const KEY = "corgi.settings.v1";
 
 export function loadSettings(): Settings {
@@ -18,26 +19,46 @@ export function saveSettings(s: Settings) { localStorage.setItem(KEY, JSON.strin
 type Change = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 
 /** Renders the settings view into `root` and calls `onChange` when the user edits something. */
-export function renderSettings(root: HTMLElement, s: Settings, onChange: Change, extras: { shortcut: string; onQuit: () => void }) {
+export interface SettingsExtras {
+  shortcut: string;
+  onQuit: () => void;
+  /** null when the host can't manage login items (browser preview). */
+  launchAtLogin: boolean | null;
+  onLaunchAtLogin: (on: boolean) => void;
+}
+
+export function renderSettings(root: HTMLElement, s: Settings, onChange: Change, extras: SettingsExtras) {
   const seg = <K extends keyof Settings>(key: K, opts: [Settings[K], string][]) =>
     `<div class="seg" role="group" data-key="${key}">${opts
       .map(([v, label]) => `<button type="button" data-value="${v}" aria-pressed="${s[key] === v}">${label}</button>`).join("")}</div>`;
-  const sw = (key: keyof Settings) => `<button type="button" class="switch" role="switch" data-key="${key}" aria-checked="${s[key]}" aria-label="${key}"></button>`;
-  const row = (name: string, desc: string, control: string) =>
-    `<div class="set-row"><div class="txt"><span class="name">${name}</span>${desc ? `<span class="desc">${desc}</span>` : ""}</div>${control}</div>`;
+  let rowId = 0;
+  const sw = (key: string, on: boolean, disabled = false) =>
+    `<button type="button" class="switch" role="switch" data-key="${key}" aria-checked="${on}" aria-labelledby="set-${rowId}"${disabled ? " disabled" : ""}></button>`;
+  const row = (name: string, desc: string, control: string) => {
+    const id = rowId++;
+    return `<div class="set-row"><div class="txt"><span class="name" id="set-${id}">${name}</span>${desc ? `<span class="desc">${desc}</span>` : ""}</div>${control}</div>`;
+  };
+  // sw() reads rowId before row() claims it, so each switch is labelled by its own row's name
+  const swRow = (name: string, desc: string, key: string, on: boolean, disabled = false) => {
+    const control = sw(key, on, disabled);
+    return row(name, desc, control);
+  };
+  const login = extras.launchAtLogin;
 
   root.innerHTML = `
     <div class="set-group">
       <div class="set-label">Placement</div>
       ${row("Sit on", "Drag me anywhere along the taskbar too", seg("dock", [["left", "Left"], ["right", "Right"]]))}
       ${row("Size", "", seg("size", [["small", "S"], ["medium", "M"], ["large", "L"]]))}
+      ${row("Theme", "", seg("theme", [["system", "Auto"], ["light", "Light"], ["dark", "Dark"]]))}
     </div>
     <div class="set-group">
       <div class="set-label">Behaviour</div>
-      ${row("Follow my cursor", "Eyes track the mouse pointer", sw("followCursor"))}
-      ${row("Nap when idle", "Doze off after a minute of quiet", sw("napWhenIdle"))}
-      ${row("Helpful tips", "Pop up with the occasional suggestion", sw("tips"))}
-      ${row("Sounds", "Little cardboard thumps and pops", sw("sounds"))}
+      ${swRow("Follow my cursor", "Eyes track the mouse pointer", "followCursor", s.followCursor)}
+      ${swRow("Nap when idle", "Doze off after a minute of quiet", "napWhenIdle", s.napWhenIdle)}
+      ${swRow("Helpful tips", "The occasional suggestion, never spammy", "tips", s.tips)}
+      ${swRow("Sounds", "Little cardboard thumps and pops", "sounds", s.sounds)}
+      ${swRow("Launch at startup", login === null ? "Available in the desktop app" : "Be there when Windows starts", "launchAtLogin", !!login, login === null)}
     </div>
     <div class="set-group">
       <div class="set-label">About</div>
@@ -52,11 +73,13 @@ export function renderSettings(root: HTMLElement, s: Settings, onChange: Change,
       onChange(g.dataset.key as keyof Settings, b.dataset.value as never);
     });
   });
-  root.querySelectorAll<HTMLElement>(".switch").forEach((b) => {
+  root.querySelectorAll<HTMLButtonElement>(".switch").forEach((b) => {
     b.addEventListener("click", () => {
+      if (b.disabled) return;
       const on = b.getAttribute("aria-checked") !== "true";
       b.setAttribute("aria-checked", String(on));
-      onChange(b.dataset.key as keyof Settings, on as never);
+      if (b.dataset.key === "launchAtLogin") extras.onLaunchAtLogin(on);
+      else onChange(b.dataset.key as keyof Settings, on as never);
     });
   });
   root.querySelector("#quit-btn")?.addEventListener("click", extras.onQuit);
