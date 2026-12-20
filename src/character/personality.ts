@@ -110,7 +110,7 @@ export type Reaction = "happy" | "curious" | "sad" | "surprised";
 // ------------------------------------------------------------------ idle fidgets
 export type Fidget = "lookAround" | "earFlick" | "sniff" | "tilt" | "blep" | "stretch" | "shake";
 
-const WEIGHTS: Record<Fidget, number> = { lookAround: 3, earFlick: 3, sniff: 2, tilt: 2, blep: 1.5, stretch: 1, shake: 1 };
+const WEIGHTS: Record<Fidget, number> = { lookAround: 3, earFlick: 3, sniff: 2, tilt: 2, blep: 1.2, stretch: 0.6, shake: 0.6 };
 /** Fidgets that still read when only Corgi's top peeks out from behind the taskbar. */
 const TUCKED_OK: Fidget[] = ["lookAround", "earFlick", "tilt"];
 
@@ -125,7 +125,7 @@ export class FidgetScheduler {
   private nextAt: number;
   private last: Fidget | null = null;
 
-  constructor(private rng: () => number = Math.random, firstAt = 7) {
+  constructor(private rng: () => number = Math.random, firstAt = 12) {
     this.nextAt = firstAt + rng() * 4;
   }
 
@@ -144,7 +144,8 @@ export class FidgetScheduler {
     let pick = pool[pool.length - 1];
     for (const f of pool) { r -= WEIGHTS[f]; if (r <= 0) { pick = f; break; } }
     this.last = pick;
-    this.nextAt = now + 6 + this.rng() * 8;
+    // an always-on desktop buddy should be lively but not busy: one small behaviour every 15-40 s
+    this.nextAt = now + 15 + this.rng() * 25;
     return pick;
   }
 }

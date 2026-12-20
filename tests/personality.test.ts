@@ -21,14 +21,14 @@ describe("FidgetScheduler", () => {
   const idle = { idle: true, tucked: false, cursorActive: false };
 
   it("never fires the same fidget twice in a row and spaces them out", () => {
-    const events = run(new FidgetScheduler(seeded(3)), idle);
-    expect(events.length).toBeGreaterThan(20);
+    const events = run(new FidgetScheduler(seeded(3)), idle, 1800);
+    expect(events.length).toBeGreaterThan(40);
     for (let i = 1; i < events.length; i++) {
       expect(events[i].f).not.toBe(events[i - 1].f);
-      expect(events[i].t - events[i - 1].t).toBeGreaterThanOrEqual(5.9);
-      expect(events[i].t - events[i - 1].t).toBeLessThanOrEqual(14.2);
+      expect(events[i].t - events[i - 1].t).toBeGreaterThanOrEqual(14.9);
+      expect(events[i].t - events[i - 1].t).toBeLessThanOrEqual(40.2);
     }
-    expect(events[0].t).toBeGreaterThanOrEqual(7);
+    expect(events[0].t).toBeGreaterThanOrEqual(12);
   });
 
   it("uses a variety of fidgets", () => {

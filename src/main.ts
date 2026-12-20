@@ -160,6 +160,7 @@ async function say(text: string, chips: ChipDef[] = [], autoHideMs = 14000) {
   speakers.delete(sp);
   if (bubbleSpeaker !== sp) return;
   bubbleSpeaker = null;
+  if (bubble.dataset.open !== "true") return; // dismissed while speaking
   if (corgi.getMood() === "talking") corgi.setMood("idle");
   chipEls(bubbleChips, chips);
   announce(speakable(text));
@@ -199,7 +200,7 @@ function setChips() {
 function openChat(focus = true) {
   if (tucked) setTucked(false);
   hideBubble();
-  if (!chatOpen) { chatOpen = true; card.dataset.open = "true"; sounds.pop(); setView("chat"); }
+  if (!chatOpen) { chatOpen = true; card.dataset.open = "true"; sounds.pop(); setView("chat"); corgi.play("wag"); }
   setChips();
   if (focus) { host.focus(); requestAnimationFrame(() => input.focus()); }
   tips.snooze(performance.now());
@@ -322,6 +323,7 @@ async function send(text: string) {
   setSendState();
   corgi.setMood("thinking");
   corgi.setGazeOverride("up");
+  if (q.includes("?")) corgi.react("curious");
   const typing = document.createElement("div");
   typing.className = "typing"; typing.setAttribute("aria-label", "Corgi is thinking"); typing.innerHTML = "<i></i><i></i><i></i>";
   thread.append(typing); toBottom();
@@ -344,6 +346,7 @@ async function send(text: string) {
     else {
       typing.remove();
       el = addMessage("assistant", formatMessage("Hmm, something got crumpled on my end. Mind trying that again?"));
+      corgi.react("sad");
       full = "";
     }
   } finally {
@@ -355,7 +358,7 @@ async function send(text: string) {
   if (el && said) {
     history.push({ role: "assistant", content: said });
     if (stopped) { el.insertAdjacentHTML("beforeend", '<span class="stopped">Stopped</span>'); toBottom(); }
-    else { corgi.play(/joke|laugh|funny/i.test(q) ? "cheer" : "nod"); announce(speakable(said)); }
+    else { corgi.play(/joke|laugh|funny/i.test(q) ? "pant" : "wag"); announce(speakable(said)); }
   } else if (stopped && !el) {
     // stopped while still "thinking": leave a quiet trace instead of an empty gap
     addMessage("assistant", '<span class="stopped solo">Stopped before I could answer</span>');

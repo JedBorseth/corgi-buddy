@@ -38,7 +38,7 @@ export function renderSettings(root: HTMLElement, s: Settings, onChange: Change,
     const id = rowId++;
     return `<div class="set-row"><div class="txt"><span class="name" id="set-${id}">${name}</span>${desc ? `<span class="desc">${desc}</span>` : ""}</div>${control}</div>`;
   };
-  // sw() reads rowId before row() claims it, so each switch is labelled by its own row's name
+  // sw() runs before row() increments rowId, so aria-labelledby points at this row's name
   const swRow = (name: string, desc: string, key: string, on: boolean, disabled = false) => {
     const control = sw(key, on, disabled);
     return row(name, desc, control);
