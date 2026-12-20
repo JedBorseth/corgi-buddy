@@ -32,20 +32,21 @@
         </header>
 
         <div class="view view-chat">
-          <div class="thread" id="thread">
+          <div class="thread" id="thread" role="log" aria-label="Conversation">
             <div class="empty" id="empty">
               <div class="empty-badge" aria-hidden="true"></div>
               <h2>What can I unpack for you?</h2>
-              <p>Ask me anything. I'm in demo mode for now, so my answers are canned, but the conversation flow is the real thing.</p>
+              <p>Short for <em>corrugated</em>. Built to carry your to-dos.<br />Demo mode for now, so my answers are canned.</p>
             </div>
           </div>
+          <button type="button" class="scroll-down" id="scroll-down" aria-label="Jump to latest message" tabindex="-1"></button>
           <div class="chips chips-suggest" id="suggest"></div>
           <form class="composer" id="composer" autocomplete="off">
             <button type="button" class="icon-btn mic-btn" id="mic-btn" aria-label="Voice input (coming soon)" title="Voice input (coming soon)"></button>
-            <input id="input" type="text" placeholder="Ask Corgi anything…" aria-label="Message Corgi" maxlength="2000" />
-            <button type="submit" class="send-btn" id="send-btn" aria-label="Send" disabled></button>
+            <textarea id="input" rows="1" placeholder="Ask Corgi anything…" aria-label="Message Corgi" maxlength="2000" spellcheck="true"></textarea>
+            <button type="submit" class="send-btn" id="send-btn" aria-label="Send" title="Send (Enter)" disabled></button>
           </form>
-          <div class="hint"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> to summon me anytime</div>
+          <div class="hint" id="hint"><span class="hint-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> summons me</span><span class="hint-sep" aria-hidden="true">·</span><span><kbd>Shift</kbd><kbd>Enter</kbd> new line</span></div>
         </div>
 
         <div class="view view-settings" id="settings"></div>
@@ -63,6 +64,7 @@
         <div class="loading" id="loading">Unfolding…</div>
       </div>
     </div>
+    <div class="sr-only" id="sr-live" aria-live="polite" aria-atomic="true"></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

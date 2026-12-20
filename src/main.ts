@@ -4,10 +4,11 @@ import { Corgi, type Dock } from "./character/Corgi";
 import { mouthFor, pauseFor } from "./character/lipsync";
 import { MockAssistant } from "./assistant/mock";
 import type { Assistant, ChatMessage } from "./assistant/types";
-import { formatMessage } from "./ui/format";
+import { formatMessage, speakable } from "./ui/format";
 import { icons } from "./ui/icons";
 import { Sounds } from "./ui/sounds";
 import { loadSettings, renderSettings, saveSettings, type Settings } from "./ui/settings";
+import { TIPS, TipQueue, type Tip } from "./ui/tips";
 
 // ------------------------------------------------------------------ host bridge (Electron preload, or a browser stub)
 interface Host {
@@ -15,6 +16,8 @@ interface Host {
   setIgnoreMouse(i: boolean): void; focus(): void; blur(): void;
   dragStart(): void; dragEnd(): void;
   setDock(d: Dock): void; setSize(s: Settings["size"]): void; hide(): void; quit(): void;
+  /** Added by newer hosts; absent in the browser stub and older builds. */
+  setLaunchAtLogin?(on: boolean): void;
 }
 declare global { interface Window { corgiHost?: Host; __corgiDemo?: (step: string) => void } }
 const inElectron = !!window.corgiHost;
@@ -28,13 +31,15 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const app = $("app"), stage = $("stage"), canvas = $<HTMLCanvasElement>("corgi-canvas");
 const bubble = $("bubble"), bubbleText = $("bubble-text"), bubbleChips = $("bubble-chips");
 const card = $("card"), thread = $("thread"), empty = $("empty"), suggest = $("suggest");
-const composer = $<HTMLFormElement>("composer"), input = $<HTMLInputElement>("input"), sendBtn = $<HTMLButtonElement>("send-btn");
+const composer = $<HTMLFormElement>("composer"), input = $<HTMLTextAreaElement>("input"), sendBtn = $<HTMLButtonElement>("send-btn");
+const scrollDown = $<HTMLButtonElement>("scroll-down"), hint = $("hint"), srLive = $("sr-live");
 const zzz = $("zzz"), loading = $("loading"), statusText = $("status-text"), cardTitle = $("card-title");
 
 const setIcon = (id: string, svg: string) => { $(id).innerHTML = svg; };
 setIcon("bubble-close", icons.close); setIcon("settings-btn", icons.settings); setIcon("tuck-btn", icons.tuck);
-setIcon("close-btn", icons.close); setIcon("back-btn", icons.back); setIcon("send-btn", icons.send); setIcon("mic-btn", icons.mic);
+setIcon("close-btn", icons.close); setIcon("back-btn", icons.back); setIcon("mic-btn", icons.mic);
 setIcon("tool-chat", icons.chat); setIcon("tool-tuck", icons.tuck); setIcon("tool-hide", icons.hide);
+setIcon("scroll-down", icons.down);
 empty.querySelector(".empty-badge")!.innerHTML = icons.box;
 
 // ------------------------------------------------------------------ state
@@ -43,15 +48,25 @@ const sounds = new Sounds(); sounds.enabled = settings.sounds;
 const assistant: Assistant = new MockAssistant();
 const history: ChatMessage[] = [];
 const corgi = new Corgi(canvas);
+const tips = new TipQueue(TIPS, undefined, performance.now());
 let shortcut = "CommandOrControl+Shift+Space";
+let launchAtLogin: boolean | null = host.setLaunchAtLogin ? false : null;
 let chatOpen = false;
 let tucked = false;
-let busy: AbortController | null = null;
 let lastActivity = performance.now();
 let cursor = { x: -9999, y: -9999 };
 let bubbleTimer = 0;
 
 statusText.textContent = assistant.connected ? "Online" : "Demo mode";
+
+// ------------------------------------------------------------------ theme
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const dark = settings.theme === "dark" || (settings.theme === "system" && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+darkQuery.addEventListener("change", applyTheme);
+applyTheme();
 
 // ------------------------------------------------------------------ speaking (typewriter + lip sync)
 /** Reveals text character by character while driving Corgi's jaw. */
@@ -62,13 +77,18 @@ class Speaker {
   private resolve: (() => void) | null = null;
   private timer = 0;
   constructor(private render: (text: string, typing: boolean) => void, private rate = 34) {}
+  get text() { return this.shown; }
   push(text: string) { this.queue += text; if (!this.timer) this.tick(); }
   end() { this.ended = true; if (!this.timer) this.tick(); return new Promise<void>((r) => (this.resolve = r)); }
-  flush() {
+  /** Reveal everything at once. */
+  flush() { this.finish(this.shown + this.queue); }
+  /** Stop mid-sentence, keeping only what has been said so far. */
+  stop() { this.finish(this.shown); }
+  private finish(text: string) {
     clearTimeout(this.timer); this.timer = 0;
-    this.shown += this.queue; this.queue = "";
+    this.shown = text; this.queue = ""; this.ended = true;
     this.render(this.shown, false); corgi.setMouth(0);
-    if (this.ended) this.resolve?.();
+    this.resolve?.();
   }
   private tick = () => {
     this.timer = 0;
@@ -85,6 +105,7 @@ class Speaker {
     this.timer = window.setTimeout(this.tick, 1000 / this.rate + pauseFor(ch) * 1000);
   };
 }
+const speakers = new Set<Speaker>();
 
 /** Close any half-typed markdown so partial text renders cleanly. */
 function balanced(text: string) {
@@ -94,6 +115,8 @@ function balanced(text: string) {
   if ((t.match(/`/g)?.length ?? 0) % 2) t += "`";
   return t;
 }
+const formatInline = (t: string) => formatMessage(balanced(t)).replace(/^<p>|<\/p>$/g, "").replace(/<\/p><p>/g, "<br>");
+const announce = (text: string) => { srLive.textContent = ""; requestAnimationFrame(() => (srLive.textContent = text)); };
 
 // ------------------------------------------------------------------ dock / layout
 function applyDock(d: Dock) {
@@ -109,41 +132,68 @@ interface ChipDef { label: string; primary?: boolean; run: () => void }
 
 function chipEls(container: HTMLElement, chips: ChipDef[]) {
   container.innerHTML = "";
-  for (const c of chips) {
+  chips.forEach((c, i) => {
     const b = document.createElement("button");
     b.type = "button"; b.className = `chip${c.primary ? " primary" : ""}`; b.textContent = c.label;
+    b.style.setProperty("--i", String(i));
     b.addEventListener("click", (e) => { e.stopPropagation(); c.run(); });
     container.append(b);
-  }
+  });
 }
 
+let bubbleSpeaker: Speaker | null = null;
+let bubbleHideMs = 0;
 async function say(text: string, chips: ChipDef[] = [], autoHideMs = 14000) {
   if (chatOpen || tucked) return;
   clearTimeout(bubbleTimer);
+  bubbleSpeaker?.flush();
   chipEls(bubbleChips, []);
   bubble.dataset.open = "true";
   sounds.pop();
   corgi.setMood("talking");
-  const sp = new Speaker((t, typing) => { bubbleText.innerHTML = `${formatInline(t)}${typing ? '<span class="caret"></span>' : ""}`; }, 30);
+  const sp = (bubbleSpeaker = new Speaker((t, typing) => {
+    bubbleText.innerHTML = `${formatInline(t)}${typing ? '<span class="caret"></span>' : ""}`;
+  }, 30));
   speakers.add(sp);
   sp.push(text);
   await sp.end();
   speakers.delete(sp);
+  if (bubbleSpeaker !== sp) return;
+  bubbleSpeaker = null;
   if (corgi.getMood() === "talking") corgi.setMood("idle");
   chipEls(bubbleChips, chips);
-  if (autoHideMs) bubbleTimer = window.setTimeout(() => { if (!bubble.matches(":hover")) hideBubble(); }, autoHideMs);
+  announce(speakable(text));
+  bubbleHideMs = autoHideMs;
+  scheduleBubbleHide();
 }
-const speakers = new Set<Speaker>();
-const formatInline = (t: string) => formatMessage(balanced(t)).replace(/^<p>|<\/p>$/g, "").replace(/<\/p><p>/g, "<br>");
+function scheduleBubbleHide(ms = bubbleHideMs) {
+  clearTimeout(bubbleTimer);
+  if (ms && bubble.dataset.open === "true") bubbleTimer = window.setTimeout(() => { if (!bubble.matches(":hover")) hideBubble(); }, ms);
+}
+function hideBubble() {
+  clearTimeout(bubbleTimer);
+  bubbleSpeaker?.stop();
+  bubble.dataset.open = "false";
+  if (corgi.getMood() === "talking" && !busy) corgi.setMood("idle");
+}
+bubble.addEventListener("mouseenter", () => clearTimeout(bubbleTimer));
+bubble.addEventListener("mouseleave", () => scheduleBubbleHide(Math.min(bubbleHideMs || 4000, 4000)));
+$("bubble-close").addEventListener("click", () => { hideBubble(); tips.snooze(performance.now()); });
 
-function hideBubble() { clearTimeout(bubbleTimer); bubble.dataset.open = "false"; }
-$("bubble-close").addEventListener("click", hideBubble);
+function showTip(tip: Tip) {
+  const actions: Record<string, () => void> = {
+    "open-chat": () => openChat(),
+    "open-settings": () => { openChat(false); setView("settings"); },
+  };
+  void say(tip.text, (tip.chips ?? []).map((c) => ({ label: c.label, primary: c.primary, run: actions[c.action] ?? hideBubble })), 11000);
+}
 
 // ------------------------------------------------------------------ chat card
 const SUGGESTIONS = ["What can you do?", "Tell me a joke", "What time is it?"];
 
 function setChips() {
-  chipEls(suggest, (history.length ? ["Tell me another joke", "What can you do?"] : SUGGESTIONS).map((label) => ({ label, run: () => send(label) })));
+  if (busy) { suggest.innerHTML = ""; return; }
+  chipEls(suggest, (history.length ? ["Tell me another joke", "What can you do?"] : SUGGESTIONS).map((label) => ({ label, run: () => void send(label) })));
 }
 
 function openChat(focus = true) {
@@ -152,6 +202,7 @@ function openChat(focus = true) {
   if (!chatOpen) { chatOpen = true; card.dataset.open = "true"; sounds.pop(); setView("chat"); }
   setChips();
   if (focus) { host.focus(); requestAnimationFrame(() => input.focus()); }
+  tips.snooze(performance.now());
   touch();
 }
 function closeChat() {
@@ -165,86 +216,208 @@ function setView(v: "chat" | "settings") {
   card.dataset.view = v;
   cardTitle.textContent = v === "settings" ? "Settings" : "Corgi";
   (statusText.parentElement as HTMLElement).style.display = v === "settings" ? "none" : "";
-  if (v === "settings") renderSettings($("settings"), settings, onSetting, { shortcut, onQuit: () => host.quit() });
+  if (v === "settings") {
+    renderSettings($("settings"), settings, onSetting, {
+      shortcut, onQuit: () => host.quit(), launchAtLogin,
+      onLaunchAtLogin: (on) => { launchAtLogin = on; host.setLaunchAtLogin?.(on); },
+    });
+  } else if (chatOpen) {
+    requestAnimationFrame(() => input.focus());
+  }
 }
 
-function addMessage(role: ChatMessage["role"], html: string) {
+// --- thread scrolling: stick to the bottom unless the user scrolled up to read
+let pinned = true;
+const nearBottom = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 48;
+function placeScrollDown() {
+  scrollDown.style.top = `${thread.offsetTop + thread.clientHeight - 44}px`;
+  scrollDown.classList.toggle("show", !pinned);
+}
+function toBottom(force = false) {
+  if (force) pinned = true;
+  if (pinned) thread.scrollTop = thread.scrollHeight;
+  placeScrollDown();
+}
+thread.addEventListener("scroll", () => { pinned = nearBottom(); placeScrollDown(); }, { passive: true });
+new ResizeObserver(() => { if (pinned && history.length) thread.scrollTop = thread.scrollHeight; placeScrollDown(); }).observe(thread);
+scrollDown.addEventListener("click", () => { thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" }); pinned = true; scrollDown.classList.remove("show"); });
+
+const timeFmt = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+
+async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select();
+    const ok = document.execCommand("copy"); ta.remove(); return ok;
+  }
+}
+
+/** Appends a message row; Corgi's messages get a hover toolbar (copy + time). Returns the bubble element. */
+function addMessage(role: ChatMessage["role"], html: string, getText?: () => string) {
   empty.remove();
+  card.classList.add("has-messages");
+  const row = document.createElement("div");
+  row.className = `row ${role === "user" ? "user" : "corgi"}`;
   const el = document.createElement("div");
   el.className = `msg ${role === "user" ? "user" : "corgi"}`;
   el.innerHTML = html;
-  thread.append(el);
-  thread.scrollTop = thread.scrollHeight;
+  const now = new Date();
+  el.title = timeFmt.format(now);
+  row.append(el);
+  if (role === "assistant") {
+    const bar = document.createElement("div");
+    bar.className = "msg-actions";
+    bar.innerHTML = `<button type="button" class="msg-act" aria-label="Copy message">${icons.copy}<span>Copy</span></button><time datetime="${now.toISOString()}">${timeFmt.format(now)}</time>`;
+    const btn = bar.querySelector("button")!;
+    btn.addEventListener("click", async () => {
+      if (!(await copyText(speakable(getText?.() ?? el.innerText)))) return;
+      btn.classList.add("done"); btn.innerHTML = `${icons.check}<span>Copied</span>`;
+      setTimeout(() => { btn.classList.remove("done"); btn.innerHTML = `${icons.copy}<span>Copy</span>`; }, 1500);
+    });
+    row.append(bar);
+  }
+  thread.append(row);
+  toBottom(role === "user");
   return el;
+}
+
+// --- sending / streaming / stopping
+let busy: { ctrl: AbortController; speaker: Speaker } | null = null;
+
+function setSendState() {
+  const streaming = !!busy;
+  sendBtn.classList.toggle("stop", streaming);
+  sendBtn.innerHTML = streaming ? icons.stop : icons.send;
+  sendBtn.setAttribute("aria-label", streaming ? "Stop" : "Send");
+  sendBtn.title = streaming ? "Stop (Esc)" : "Send (Enter)";
+  sendBtn.disabled = !streaming && !input.value.trim();
+}
+
+function stopReply() {
+  if (!busy) return;
+  busy.ctrl.abort();
+  busy.speaker.stop();
 }
 
 async function send(text: string) {
   const q = text.trim();
   if (!q) return;
-  if (busy) { busy.abort(); speakers.forEach((s) => s.flush()); }
+  stopReply();
   openChat(false);
-  input.value = ""; sendBtn.disabled = true; suggest.innerHTML = "";
+  input.value = ""; autoGrow(); suggest.innerHTML = "";
   history.push({ role: "user", content: q });
   addMessage("user", formatMessage(q));
   sounds.send();
   touch();
 
-  const ctrl = new AbortController(); busy = ctrl;
+  const ctrl = new AbortController();
+  let el: HTMLElement | null = null;
+  const sp = new Speaker((t, typing) => {
+    if (!el) return;
+    el.innerHTML = formatMessage(balanced(t));
+    el.classList.toggle("streaming", typing);
+    toBottom();
+  });
+  const job = (busy = { ctrl, speaker: sp });
+  speakers.add(sp);
+  setSendState();
   corgi.setMood("thinking");
   corgi.setGazeOverride("up");
   const typing = document.createElement("div");
-  typing.className = "typing"; typing.innerHTML = "<i></i><i></i><i></i>";
-  thread.append(typing); thread.scrollTop = thread.scrollHeight;
+  typing.className = "typing"; typing.setAttribute("aria-label", "Corgi is thinking"); typing.innerHTML = "<i></i><i></i><i></i>";
+  thread.append(typing); toBottom();
 
   let full = "";
-  let el: HTMLElement | null = null;
-  const sp = new Speaker((t) => { if (el) { el.innerHTML = formatMessage(balanced(t)); thread.scrollTop = thread.scrollHeight; } });
-  speakers.add(sp);
+  let stopped = false;
   try {
     for await (const chunk of assistant.reply(history, ctrl.signal)) {
       if (!el) {
-        typing.remove(); el = addMessage("assistant", ""); sounds.receive();
+        typing.remove(); el = addMessage("assistant", "", () => sp.text); sounds.receive();
         corgi.setMood("talking"); corgi.setGazeOverride(null);
       }
       full += chunk;
       sp.push(chunk);
     }
     await sp.end();
-    history.push({ role: "assistant", content: full });
-    corgi.play(/joke|laugh|funny/i.test(q) ? "cheer" : "nod");
+    stopped = ctrl.signal.aborted;
   } catch (e) {
-    if ((e as Error).name !== "AbortError") {
+    if ((e as Error).name === "AbortError") stopped = true;
+    else {
       typing.remove();
-      addMessage("assistant", formatMessage("Hmm, something got crumpled on my end. Mind trying that again?"));
+      el = addMessage("assistant", formatMessage("Hmm, something got crumpled on my end. Mind trying that again?"));
+      full = "";
     }
   } finally {
     speakers.delete(sp);
     typing.remove();
-    if (busy === ctrl) {
-      busy = null;
-      if (["thinking", "talking", "listening"].includes(corgi.getMood())) corgi.setMood(document.activeElement === input ? "listening" : "idle");
-      corgi.setGazeOverride(null);
-      setChips();
-    }
+  }
+
+  const said = stopped ? sp.text : full;
+  if (el && said) {
+    history.push({ role: "assistant", content: said });
+    if (stopped) { el.insertAdjacentHTML("beforeend", '<span class="stopped">Stopped</span>'); toBottom(); }
+    else { corgi.play(/joke|laugh|funny/i.test(q) ? "cheer" : "nod"); announce(speakable(said)); }
+  } else if (stopped && !el) {
+    // stopped while still "thinking": leave a quiet trace instead of an empty gap
+    addMessage("assistant", '<span class="stopped solo">Stopped before I could answer</span>');
+  }
+  if (busy === job) {
+    busy = null;
+    if (["thinking", "talking", "listening"].includes(corgi.getMood())) corgi.setMood(document.activeElement === input ? "listening" : "idle");
+    corgi.setGazeOverride(null);
+    setChips();
+    setSendState();
   }
 }
 
-composer.addEventListener("submit", (e) => { e.preventDefault(); void send(input.value); });
-input.addEventListener("input", () => { sendBtn.disabled = !input.value.trim(); touch(); });
+// --- composer: auto-growing textarea, Enter to send, Shift+Enter newline, Up to recall
+function autoGrow() {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 108)}px`;
+  input.classList.toggle("scrolls", input.scrollHeight > 108);
+}
+composer.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (busy && !input.value.trim()) { stopReply(); return; }
+  void send(input.value);
+});
+sendBtn.addEventListener("click", (e) => {
+  if (busy && !input.value.trim()) { e.preventDefault(); stopReply(); }
+});
+input.addEventListener("input", () => { autoGrow(); setSendState(); touch(); });
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); composer.requestSubmit(); return; }
+  if (e.key === "ArrowUp" && !input.value) {
+    const last = [...history].reverse().find((m) => m.role === "user");
+    if (last) { e.preventDefault(); input.value = last.content; autoGrow(); setSendState(); input.setSelectionRange(input.value.length, input.value.length); }
+  }
+});
 input.addEventListener("focus", () => {
   if (!busy) corgi.setMood("listening");
   const r = input.getBoundingClientRect(), c = canvas.getBoundingClientRect();
   corgi.setGazeOverride({ x: r.left + r.width * 0.3 - c.left, y: r.top + r.height / 2 - c.top });
 });
 input.addEventListener("blur", () => { if (corgi.getMood() === "listening") corgi.setMood("idle"); if (!busy) corgi.setGazeOverride(null); });
+
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { if (card.dataset.view === "settings") setView("chat"); else closeChat(); }
+  if (e.key !== "Escape") return;
+  if (busy) { stopReply(); return; }
+  if (chatOpen && card.dataset.view === "settings") { setView("chat"); return; }
+  if (chatOpen) { closeChat(); return; }
+  if (bubble.dataset.open === "true") hideBubble();
+});
+
+let hintTimer = 0;
+const hintDefault = hint.innerHTML;
+$("mic-btn").addEventListener("click", () => {
+  clearTimeout(hintTimer);
+  hint.classList.add("note");
+  hint.textContent = "Voice input is on its way. For now, type away!";
+  hintTimer = window.setTimeout(() => { hint.classList.remove("note"); hint.innerHTML = hintDefault; }, 2600);
 });
 $("close-btn").addEventListener("click", closeChat);
 $("settings-btn").addEventListener("click", () => setView("settings"));
 $("back-btn").addEventListener("click", () => setView("chat"));
 $("tuck-btn").addEventListener("click", () => setTucked(true));
-$("mic-btn").addEventListener("click", () => { void addMessage("assistant", formatMessage("Voice input is coming soon. For now, type away!")); });
 $("tool-chat").addEventListener("click", () => (chatOpen ? closeChat() : openChat()));
 $("tool-tuck").addEventListener("click", () => setTucked(true));
 $("tool-hide").addEventListener("click", () => { closeChat(); hideBubble(); host.hide(); });
@@ -254,7 +427,9 @@ function onSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   saveSettings(settings);
   if (key === "dock") host.setDock(value as Dock);
   if (key === "size") host.setSize(value as Settings["size"]);
+  if (key === "theme") applyTheme();
   if (key === "sounds") { sounds.enabled = value as boolean; if (value) sounds.pop(); }
+  if (key === "tips" && !value) tips.snooze(performance.now());
 }
 
 // ------------------------------------------------------------------ tuck / sleep
@@ -268,6 +443,7 @@ function setTucked(t: boolean) {
 }
 
 function sleep() {
+  hideBubble();
   corgi.setMood("sleeping");
   zzz.classList.add("on");
 }
@@ -281,15 +457,13 @@ function touch() {
   if (corgi.getMood() === "sleeping") wake();
 }
 setInterval(() => {
-  const idleFor = performance.now() - lastActivity;
-  if (settings.napWhenIdle && !chatOpen && !busy && !tucked && corgi.getMood() === "idle" && idleFor > 60_000) sleep();
-  if (settings.tips && !chatOpen && !tucked && !busy && corgi.getMood() === "idle" && idleFor > 25_000 && idleFor < 26_000 && Math.random() < 0.5) {
-    const tips = [
-      "Psst! You can **drag me** anywhere along the taskbar.",
-      "Need me? Press **Ctrl + Shift + Space** and I'll pop right up.",
-      "I can tuck myself away if I'm in the way. Just hover me and hit the arrow.",
-    ];
-    void say(tips[Math.floor(Math.random() * tips.length)], [], 9000);
+  const now = performance.now();
+  const idleFor = now - lastActivity;
+  const calm = !chatOpen && !busy && !tucked && !dragging && corgi.getMood() === "idle";
+  if (settings.napWhenIdle && calm && idleFor > 60_000) { sleep(); return; }
+  if (settings.tips) {
+    const tip = tips.next({ now, idleMs: idleFor, blocked: !calm || bubble.dataset.open === "true" });
+    if (tip) showTip(tip);
   }
 }, 1000);
 
@@ -364,9 +538,10 @@ host.on("dock", (d: Dock) => applyDock(d));
 host.on("toggle-chat", (force?: boolean) => (force || !chatOpen ? openChat() : closeChat()));
 host.on("tuck", (t: boolean) => setTucked(t));
 host.on("summoned", () => { corgi.play("enter"); setTimeout(() => corgi.play("greet"), 750); });
-host.on("init", (cfg: { dock: Dock; shortcut: string; size: Settings["size"] }) => {
+host.on("init", (cfg: { dock: Dock; shortcut: string; size: Settings["size"]; launchAtLogin?: boolean }) => {
   shortcut = cfg.shortcut;
   settings.size = cfg.size;
+  if (typeof cfg.launchAtLogin === "boolean" && host.setLaunchAtLogin) launchAtLogin = cfg.launchAtLogin;
   applyDock(cfg.dock);
 });
 
@@ -388,6 +563,7 @@ window.addEventListener("resize", () => corgi.resize());
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  setSendState();
   try {
     await corgi.load("./models/corgi.glb");
   } catch (e) {
@@ -407,32 +583,43 @@ async function boot() {
 void boot();
 
 // ------------------------------------------------------------------ demo hooks for screenshot capture
+function seedConversation() {
+  if (history.length) return;
+  history.push({ role: "user", content: "What can you do?" });
+  addMessage("user", formatMessage("What can you do?"));
+  const a = "Here's the plan once my brain is plugged in:\n- **Answer questions** about whatever's on your screen\n- **Summarize** copied text and documents\n- **Draft** emails, notes and messages";
+  history.push({ role: "assistant", content: a });
+  addMessage("assistant", formatMessage(a), () => a);
+  setChips();
+}
+
 window.__corgiDemo = (step: string) => {
   const finishSpeech = () => speakers.forEach((s) => s.flush());
   switch (step) {
     case "idle": hideBubble(); closeChat(); break;
+    case "empty": hideBubble(); openChat(false); corgi.setMood("idle"); break;
     case "bubble": finishSpeech(); break;
-    case "chat": {
-      hideBubble(); openChat(false);
-      if (!history.length) {
-        history.push({ role: "user", content: "What can you do?" });
-        addMessage("user", formatMessage("What can you do?"));
-        const a = "Here's the plan once my brain is plugged in:\n- **Answer questions** about whatever's on your screen\n- **Summarize** copied text and documents\n- **Draft** emails, notes and messages";
-        history.push({ role: "assistant", content: a });
-        addMessage("assistant", formatMessage(a));
-        setChips();
-      }
-      corgi.setMood("idle");
-      break;
-    }
-    case "listening": openChat(true); input.value = "Can you help me write an email?"; sendBtn.disabled = false; break;
+    case "chat": hideBubble(); openChat(false); seedConversation(); corgi.setMood("idle"); break;
+    case "listening": openChat(true); input.value = "Can you help me write an email to my landlord about the heating?"; autoGrow(); setSendState(); break;
     case "thinking": void send("Tell me a joke"); break;
     case "talking": break;
+    case "streaming": hideBubble(); openChat(false); seedConversation(); void send("Show me around"); break;
+    case "stop": stopReply(); break;
+    case "copy-hover": {
+      const rows = thread.querySelectorAll(".row.corgi");
+      rows[rows.length - 1]?.classList.add("force-actions");
+      break;
+    }
+    case "scrolled-up": thread.scrollTop = 0; break;
     case "settings": openChat(false); setView("settings"); break;
     case "sleep": closeChat(); hideBubble(); setView("chat"); sleep(); break;
     case "tuck": wake(false); setTucked(true); break;
     case "untuck": setTucked(false); break;
     case "dock-left": applyDock("left"); void say("I can sit on **either side** of your screen."); break;
+    case "dock-right": applyDock("right"); break;
+    case "theme-dark": settings.theme = "dark"; applyTheme(); break;
+    case "theme-light": settings.theme = "light"; applyTheme(); break;
+    case "tip": hideBubble(); closeChat(); showTip(TIPS[1]); break;
     case "greet": hideBubble(); corgi.play("greet"); break;
     case "hover": closeChat(); hideBubble(); stage.classList.add("hover"); break;
     case "drag": stage.classList.remove("hover"); corgi.setMood("dragging"); break;
