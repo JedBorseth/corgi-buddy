@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' blob: data: ws: http://localhost:*; font-src 'self' data:" />
+    <title>Corgi</title>
+  </head>
+  <body>
+    <div id="app" class="dock-right">
+      <!-- Compact speech bubble (proactive tips, quick replies) -->
+      <div class="bubble" id="bubble" data-open="false" data-hit role="status" aria-live="polite">
+        <span class="tape" aria-hidden="true"></span>
+        <button class="icon-btn bubble-close" id="bubble-close" aria-label="Dismiss"></button>
+        <p class="bubble-text" id="bubble-text"></p>
+        <div class="chips" id="bubble-chips"></div>
+      </div>
+
+      <!-- Full chat card -->
+      <section class="card" id="card" data-open="false" data-view="chat" data-hit aria-label="Chat with Corgi">
+        <header class="card-head">
+          <button class="icon-btn back-btn" id="back-btn" aria-label="Back to chat"></button>
+          <div class="title">
+            <span class="title-name" id="card-title">Corgi</span>
+            <span class="status"><span class="status-dot"></span><span id="status-text">Demo mode</span></span>
+          </div>
+          <div class="head-actions">
+            <button class="icon-btn" id="settings-btn" aria-label="Settings" title="Settings"></button>
+            <button class="icon-btn" id="tuck-btn" aria-label="Tuck Corgi away" title="Tuck away"></button>
+            <button class="icon-btn" id="close-btn" aria-label="Close chat" title="Close"></button>
+          </div>
+        </header>
+
+        <div class="view view-chat">
+          <div class="thread" id="thread">
+            <div class="empty" id="empty">
+              <div class="empty-badge" aria-hidden="true"></div>
+              <h2>What can I unpack for you?</h2>
+              <p>Ask me anything. I'm in demo mode for now, so my answers are canned, but the conversation flow is the real thing.</p>
+            </div>
+          </div>
+          <div class="chips chips-suggest" id="suggest"></div>
+          <form class="composer" id="composer" autocomplete="off">
+            <button type="button" class="icon-btn mic-btn" id="mic-btn" aria-label="Voice input (coming soon)" title="Voice input (coming soon)"></button>
+            <input id="input" type="text" placeholder="Ask Corgi anything…" aria-label="Message Corgi" maxlength="2000" />
+            <button type="submit" class="send-btn" id="send-btn" aria-label="Send" disabled></button>
+          </form>
+          <div class="hint"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> to summon me anytime</div>
+        </div>
+
+        <div class="view view-settings" id="settings"></div>
+      </section>
+
+      <!-- Corgi himself -->
+      <div class="stage" id="stage">
+        <canvas id="corgi-canvas" aria-label="Corgi, your desktop buddy"></canvas>
+        <div class="zzz" id="zzz" aria-hidden="true"><span>z</span><span>z</span><span>Z</span></div>
+        <div class="tools" id="tools" data-hit>
+          <button class="tool" id="tool-chat" aria-label="Chat" title="Chat"></button>
+          <button class="tool" id="tool-tuck" aria-label="Tuck away" title="Tuck away"></button>
+          <button class="tool" id="tool-hide" aria-label="Hide" title="Hide (tray icon brings me back)"></button>
+        </div>
+        <div class="loading" id="loading">Unfolding…</div>
+      </div>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
