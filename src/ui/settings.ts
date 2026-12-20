@@ -22,6 +22,8 @@ type Change = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 export interface SettingsExtras {
   shortcut: string;
   onQuit: () => void;
+  /** HTML sentence about the assistant backend (Claude Code or demo mode). */
+  brain: string;
   /** null when the host can't manage login items (browser preview). */
   launchAtLogin: boolean | null;
   onLaunchAtLogin: (on: boolean) => void;
@@ -68,7 +70,7 @@ export function renderSettings(root: HTMLElement, s: Settings, onChange: Change,
     </div>
     <div class="set-group">
       <div class="set-label">About</div>
-      <p class="about"><strong>Corgi 0.1</strong> · demo mode. Not connected to an AI model yet. Summon with <kbd>${extras.shortcut.replace("CommandOrControl", "Ctrl").split("+").join("</kbd> <kbd>")}</kbd>.</p>
+      <p class="about"><strong>Corgi 0.1</strong> · ${extras.brain} Summon with <kbd>${extras.shortcut.replace("CommandOrControl", "Ctrl").split("+").join("</kbd> <kbd>")}</kbd>.</p>
       ${row("Quit Corgi", "", `<button type="button" class="chip danger" id="quit-btn">Quit</button>`)}
     </div>`;
 

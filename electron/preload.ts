@@ -14,8 +14,9 @@ type Handler = (...args: never[]) => void;
  *  summoned         (shown again: tray, shortcut, after a fullscreen app closes)
  *  launch-at-login  boolean (changed from the tray menu or after setLaunchAtLogin)
  *  hide-in-fullscreen boolean (changed from the tray menu)
+ *  claude-event     (reqId, event) streamed reply events, see RunEvent in electron/claude.ts
  */
-const EVENTS = ["init", "cursor", "dock", "falling", "landed", "toggle-chat", "tuck", "summoned", "launch-at-login", "hide-in-fullscreen"] as const;
+const EVENTS = ["init", "cursor", "dock", "falling", "landed", "toggle-chat", "tuck", "summoned", "launch-at-login", "hide-in-fullscreen", "claude-event"] as const;
 
 contextBridge.exposeInMainWorld("corgiHost", {
   on(channel: (typeof EVENTS)[number], fn: Handler) {
@@ -36,5 +37,12 @@ contextBridge.exposeInMainWorld("corgiHost", {
   /** Step aside (hide) while a fullscreen app or game is in front (Windows). */
   setHideInFullscreen: (on: boolean) => ipcRenderer.send("set-hide-in-fullscreen", !!on),
   hide: () => ipcRenderer.send("hide"),
+  /** Corgi's brain: the Claude Code CLI installed on this machine (see electron/claude.ts). */
+  claude: {
+    status: (refresh?: boolean) => ipcRenderer.invoke("claude-status", !!refresh),
+    send: (reqId: string, req: { prompt: string; sessionId?: string }) => ipcRenderer.send("claude-send", reqId, req),
+    cancel: (reqId: string) => ipcRenderer.send("claude-cancel", reqId),
+    openInTerminal: (sessionId: string) => ipcRenderer.invoke("claude-open-terminal", sessionId),
+  },
   quit: () => ipcRenderer.send("quit"),
 });

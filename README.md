@@ -4,7 +4,8 @@ A 3D cardboard-box desktop buddy for Windows. *Corgi*: short for **corrugated**,
 
 Corgi sits on your taskbar in a transparent, always-on-top overlay. He blinks, follows your cursor
 with his eyes, wags, flicks his ear flaps, sticks his tongue out now and then, naps when you're idle,
-peeks out from behind the taskbar when tucked away, and chats in a speech-bubble UI. The AI is a stand-in for now (`src/assistant/mock.ts`); the front end is real.
+peeks out from behind the taskbar when tucked away, and chats in a speech-bubble UI. He thinks with **Claude**, through the Claude Code CLI already installed on your
+machine; without it he falls back to canned demo answers (`src/assistant/mock.ts`).
 
 ## Run
 
@@ -34,6 +35,7 @@ fails to load, that one feature switches itself off.
 - **Click** Corgi to open the chat; **drag** him anywhere: he drops back onto the taskbar and faces the screen centre.
 - **Ctrl+Shift+Space** summons him and focuses the chat from anywhere.
 - Hover for quick tools: chat, tuck away (peeks from behind the taskbar), hide (tray icon brings him back).
+- Chat header: pencil starts a new chat; the terminal button continues this conversation in Claude Code.
 - Settings (slider icon in the chat card): side, size, theme (auto/light/dark), cursor following, naps,
   tips, sounds, stepping aside for fullscreen apps, and launch at startup.
 - Corgi hides while a fullscreen game or video is in front and comes back when it closes. Summoning him
@@ -42,11 +44,24 @@ fails to load, that one feature switches itself off.
   scaling or taskbar changes, or when a monitor is unplugged.
 - Transparent areas are click-through on Windows/macOS; only Corgi and his UI catch the mouse.
 
-## Hooking up an AI
+## Claude
 
-Implement `Assistant` from `src/assistant/types.ts` (stream text chunks, honour the abort signal) and
-swap it for `MockAssistant` in `src/main.ts`. Lip sync already follows the streamed text; for voice,
-`AudioMouth` in `src/character/lipsync.ts` drives the jaw from a WebAudio source.
+Corgi doesn't bundle anything: it finds the `claude` CLI you already have (PATH, then the usual install
+spots such as `%USERPROFILE%\.local\bin\claude.exe` and `%APPDATA%\npm\claude.cmd`; override with
+`CORGI_CLAUDE_PATH`) and uses your existing sign-in. Install Claude Code and run `claude` once to log in.
+
+- Each reply is one `claude -p --output-format stream-json` run; text streams into the chat as it arrives.
+- Corgi is a chat buddy, not a coding agent: the only tools are **WebSearch** and **WebFetch**. No shell,
+  no file access, no MCP servers.
+- Conversations are ordinary Claude Code sessions, titled `Corgi: <first message>` and filed under
+  **`~/Corgi`** (`CORGI_WORKSPACE` overrides it). Pick one up anywhere Claude Code sessions are listed:
+  click the terminal button in the chat header, or run `claude --resume` in that folder. It's the same
+  session, so if you carry on there and come back, Corgi's next reply has that context too.
+- The current chat survives restarts; the pencil button starts a new one.
+
+Code: `electron/claude.ts` (finding, running and parsing the CLI) and `src/assistant/claude.ts`
+(the `Assistant` the chat uses). Lip sync follows the streamed text; for voice, `AudioMouth` in
+`src/character/lipsync.ts` drives the jaw from a WebAudio source.
 
 ## Layout
 
@@ -55,6 +70,7 @@ swap it for `MockAssistant` in `src/main.ts`. Lip sync already follows the strea
 | `electron/main.ts` | Overlay window, tray, global shortcut, drag + gravity drop, click-through, visibility, login item, capture mode |
 | `electron/placement.ts` | Pure placement math (work-area docking, multi-monitor restore/re-anchor) |
 | `electron/fullscreen.ts` | Windows fullscreen-app detection via user32/shell32 (koffi) |
+| `electron/claude.ts` | Claude Code CLI bridge: discovery, streaming runs, sessions, terminal handoff, persona |
 | `electron/preload.ts` | `window.corgiHost` bridge |
 | `src/character/Corgi.ts` | three.js scene, lighting, procedural animation (moods, clips, springs, lip sync, gaze) |
 | `src/character/personality.ts` | Dog clips (wag, pant, blep, tilt...) and the idle fidget scheduler |

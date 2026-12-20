@@ -346,3 +346,14 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------------------------------------------------------------- Claude Code brain */
+.icon-btn[hidden] { display: none; }
+.card[data-view="settings"] #new-btn, .card[data-view="settings"] #term-btn { display: none; }
+.card[data-brain="claude"] .status-dot { background: #4f9d69; box-shadow: 0 0 0 3px rgba(79, 157, 105, 0.18); }
+.typing.labelled { align-items: center; }
+.typing-label { display: none; margin-left: 6px; font-size: 12px; color: var(--ink-soft); }
+.typing.labelled .typing-label { display: inline; }
+.msg a { color: inherit; text-decoration: underline; text-decoration-color: var(--kraft); text-underline-offset: 2px; word-break: break-word; }
+.msg a:hover { text-decoration-thickness: 2px; }
+.msg.error { border-color: color-mix(in srgb, var(--kraft) 55%, transparent); }

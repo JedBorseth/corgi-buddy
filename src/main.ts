@@ -2,9 +2,10 @@ import "@fontsource-variable/inter";
 import "./styles.css";
 import { Corgi, type Dock } from "./character/Corgi";
 import { mouthFor, pauseFor } from "./character/lipsync";
+import { ClaudeCliAssistant, type ClaudeBridge, type ClaudeStatus } from "./assistant/claude";
 import { MockAssistant } from "./assistant/mock";
-import type { Assistant, ChatMessage } from "./assistant/types";
-import { formatMessage, speakable } from "./ui/format";
+import { AssistantError, type Assistant, type ChatMessage } from "./assistant/types";
+import { escapeHtml, formatMessage, speakable } from "./ui/format";
 import { icons } from "./ui/icons";
 import { Sounds } from "./ui/sounds";
 import { loadSettings, renderSettings, saveSettings, type Settings } from "./ui/settings";
@@ -19,6 +20,8 @@ interface Host {
   /** Added by newer hosts; absent in the browser stub and older builds. */
   setLaunchAtLogin?(on: boolean): void;
   setHideInFullscreen?(on: boolean): void;
+  /** Claude Code CLI bridge (desktop app only). */
+  claude?: ClaudeBridge;
 }
 declare global { interface Window { corgiHost?: Host; __corgiDemo?: (step: string) => void } }
 const inElectron = !!window.corgiHost;
@@ -40,14 +43,30 @@ const setIcon = (id: string, svg: string) => { $(id).innerHTML = svg; };
 setIcon("bubble-close", icons.close); setIcon("settings-btn", icons.settings); setIcon("tuck-btn", icons.tuck);
 setIcon("close-btn", icons.close); setIcon("back-btn", icons.back); setIcon("mic-btn", icons.mic);
 setIcon("tool-chat", icons.chat); setIcon("tool-tuck", icons.tuck); setIcon("tool-hide", icons.hide);
-setIcon("scroll-down", icons.down);
+setIcon("scroll-down", icons.down); setIcon("new-btn", icons.compose); setIcon("term-btn", icons.terminal);
 empty.querySelector(".empty-badge")!.innerHTML = icons.box;
 
 // ------------------------------------------------------------------ state
 const settings = loadSettings();
 const sounds = new Sounds(); sounds.enabled = settings.sounds;
-const assistant: Assistant = new MockAssistant();
+let assistant: Assistant = new MockAssistant();
+let claude: ClaudeCliAssistant | null = null;
+let claudeInfo: ClaudeStatus | null = null;
 const history: ChatMessage[] = [];
+
+// The current conversation survives restarts (with its Claude Code session id).
+const CHAT_KEY = "corgi.chat.v1";
+function saveChat() {
+  if (!claude) return;
+  try { localStorage.setItem(CHAT_KEY, JSON.stringify({ sessionId: claude.sessionId, messages: history.slice(-60) })); } catch { /* storage full: not fatal */ }
+}
+function loadChat(): { sessionId: string | null; messages: ChatMessage[] } {
+  try {
+    const v = JSON.parse(localStorage.getItem(CHAT_KEY) ?? "null");
+    const messages = Array.isArray(v?.messages) ? v.messages.filter((m: ChatMessage) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string") : [];
+    return { sessionId: typeof v?.sessionId === "string" ? v.sessionId : null, messages };
+  } catch { return { sessionId: null, messages: [] }; }
+}
 const corgi = new Corgi(canvas);
 const tips = new TipQueue(TIPS, undefined, performance.now());
 let shortcut = "CommandOrControl+Shift+Space";
@@ -61,7 +80,13 @@ let lastActivity = performance.now();
 let cursor = { x: -9999, y: -9999 };
 let bubbleTimer = 0;
 
-statusText.textContent = assistant.connected ? "Online" : "Demo mode";
+statusText.textContent = "Demo mode";
+const emptyCopy = empty.querySelector("p")!;
+/** Header buttons that depend on the conversation: new chat, continue in a terminal. */
+function setHeadActions() {
+  $("new-btn").hidden = !claude || !history.length;
+  $("term-btn").hidden = !claude?.sessionId || !host.claude;
+}
 
 // ------------------------------------------------------------------ theme
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -101,19 +126,25 @@ class Speaker {
       if (this.ended) { this.render(this.shown, false); this.resolve?.(); }
       return;
     }
-    const ch = this.queue[0];
-    this.queue = this.queue.slice(1);
-    this.shown += ch;
+    // A real model streams much faster than talking pace: when text backs up, say a few
+    // characters per beat and shorten the pauses so Corgi keeps up (short replies are unchanged).
+    const backlog = this.queue.length;
+    const step = Math.min(4, 1 + Math.floor(backlog / 60));
+    const chunk = this.queue.slice(0, step);
+    this.queue = this.queue.slice(step);
+    this.shown += chunk;
+    const ch = chunk[chunk.length - 1];
     if (ch !== "*" && ch !== "`") corgi.setMouth(mouthFor(ch) * (0.75 + Math.random() * 0.25));
     this.render(this.shown, true);
-    this.timer = window.setTimeout(this.tick, 1000 / this.rate + pauseFor(ch) * 1000);
+    this.timer = window.setTimeout(this.tick, 1000 / this.rate + pauseFor(ch) * 1000 * (backlog > 60 ? 0.3 : 1));
   };
 }
 const speakers = new Set<Speaker>();
 
 /** Close any half-typed markdown so partial text renders cleanly. */
 function balanced(text: string) {
-  let t = text;
+  // a link still streaming in shows as its text until the URL is complete
+  let t = text.replace(/\[([^\]]*)\]\([^)\s]*$/, "$1").replace(/\[([^\]]*)$/, "$1");
   if ((t.match(/\*\*/g)?.length ?? 0) % 2) t += "**";
   if ((t.replace(/\*\*/g, "").match(/\*/g)?.length ?? 0) % 2) t += "*";
   if ((t.match(/`/g)?.length ?? 0) % 2) t += "`";
@@ -194,11 +225,12 @@ function showTip(tip: Tip) {
 }
 
 // ------------------------------------------------------------------ chat card
-const SUGGESTIONS = ["What can you do?", "Tell me a joke", "What time is it?"];
+let SUGGESTIONS = ["What can you do?", "Tell me a joke", "What time is it?"];
 
 function setChips() {
   if (busy) { suggest.innerHTML = ""; return; }
-  chipEls(suggest, (history.length ? ["Tell me another joke", "What can you do?"] : SUGGESTIONS).map((label) => ({ label, run: () => void send(label) })));
+  const labels = !history.length ? SUGGESTIONS : claude ? [] : ["Tell me another joke", "What can you do?"];
+  chipEls(suggest, labels.map((label) => ({ label, run: () => void send(label) })));
 }
 
 function openChat(focus = true) {
@@ -224,6 +256,9 @@ function setView(v: "chat" | "settings") {
   if (v === "settings") {
     renderSettings($("settings"), settings, onSetting, {
       shortcut, onQuit: () => host.quit(), launchAtLogin,
+      brain: claude && claudeInfo
+        ? `Thinking with <strong>Claude Code ${escapeHtml(claudeInfo.version ?? "")}</strong>. Chats are saved in <code>${escapeHtml(claudeInfo.workspace)}</code>: run <code>claude --resume</code> there to pick one up.`
+        : claudeInfo?.error ? `Demo mode: ${escapeHtml(claudeInfo.error)} Install Claude Code and sign in to connect me.` : "Demo mode. Not connected to an AI model yet.",
       onLaunchAtLogin: (on) => { launchAtLogin = on; host.setLaunchAtLogin?.(on); },
       launchAtLoginNote: launchAtLogin === null
         ? (inElectron ? "Not supported on this system" : "Available in the desktop app")
@@ -316,6 +351,7 @@ async function send(text: string) {
   input.value = ""; autoGrow(); suggest.innerHTML = "";
   history.push({ role: "user", content: q });
   addMessage("user", formatMessage(q));
+  saveChat(); setHeadActions();
   sounds.send();
   touch();
 
@@ -334,13 +370,22 @@ async function send(text: string) {
   corgi.setGazeOverride("up");
   if (q.includes("?")) corgi.react("curious");
   const typing = document.createElement("div");
-  typing.className = "typing"; typing.setAttribute("aria-label", "Corgi is thinking"); typing.innerHTML = "<i></i><i></i><i></i>";
+  typing.className = "typing"; typing.setAttribute("aria-label", "Corgi is thinking"); typing.innerHTML = '<i></i><i></i><i></i><span class="typing-label"></span>';
+  const onStatus = (label: string | null) => {
+    if (!label) return;
+    typing.classList.add("labelled");
+    typing.querySelector(".typing-label")!.textContent = label;
+    if (el) { typing.remove(); thread.append(typing); } // working again after some text: show it below
+    else if (!typing.isConnected) thread.append(typing);
+    toBottom();
+  };
   thread.append(typing); toBottom();
 
   let full = "";
   let stopped = false;
   try {
-    for await (const chunk of assistant.reply(history, ctrl.signal)) {
+    for await (const chunk of assistant.reply(history, ctrl.signal, { onStatus })) {
+      if (typing.isConnected && el) typing.remove();
       if (!el) {
         typing.remove(); el = addMessage("assistant", "", () => sp.text); sounds.receive();
         corgi.setMood("talking"); corgi.setGazeOverride(null);
@@ -354,7 +399,11 @@ async function send(text: string) {
     if ((e as Error).name === "AbortError") stopped = true;
     else {
       typing.remove();
-      el = addMessage("assistant", formatMessage("Hmm, something got crumpled on my end. Mind trying that again?"));
+      const msg = e instanceof AssistantError ? e.message : "Hmm, something got crumpled on my end. Mind trying that again?";
+      if (!(e instanceof AssistantError)) console.error(e);
+      if (el) { sp.stop(); el.innerHTML = formatMessage(balanced(sp.text)); el.classList.remove("streaming"); }
+      el = addMessage("assistant", formatMessage(msg));
+      el.classList.add("error");
       corgi.react("sad");
       full = "";
     }
@@ -366,6 +415,7 @@ async function send(text: string) {
   const said = stopped ? sp.text : full;
   if (el && said) {
     history.push({ role: "assistant", content: said });
+    saveChat();
     if (stopped) { el.insertAdjacentHTML("beforeend", '<span class="stopped">Stopped</span>'); toBottom(); }
     else { corgi.play(/joke|laugh|funny/i.test(q) ? "pant" : "wag"); announce(speakable(said)); }
   } else if (stopped && !el) {
@@ -378,7 +428,59 @@ async function send(text: string) {
     corgi.setGazeOverride(null);
     setChips();
     setSendState();
+    setHeadActions();
   }
+}
+
+// --- conversation: start over, or carry on in Claude Code
+function newChat() {
+  stopReply();
+  history.length = 0;
+  thread.querySelectorAll(".row, .typing").forEach((n) => n.remove());
+  thread.prepend(empty);
+  card.classList.remove("has-messages");
+  claude?.reset();
+  saveChat(); setChips(); setHeadActions();
+  if (chatOpen) requestAnimationFrame(() => input.focus());
+}
+$("new-btn").addEventListener("click", newChat);
+$("term-btn").addEventListener("click", async () => {
+  const id = claude?.sessionId;
+  if (!id || !host.claude) return;
+  const ok = await host.claude.openInTerminal(id);
+  flashStatus(ok ? "Opened in a terminal" : "Couldn't open a terminal");
+});
+let statusTimer = 0;
+function flashStatus(text: string) {
+  const base = claude ? "Claude Code" : "Demo mode";
+  statusText.textContent = text;
+  clearTimeout(statusTimer);
+  statusTimer = window.setTimeout(() => (statusText.textContent = base), 2600);
+}
+
+/** Use the Claude Code CLI if it's installed; otherwise stay in demo mode and say how to fix it. */
+async function connectClaude() {
+  if (!host.claude) return;
+  try { claudeInfo = await host.claude.status(); } catch (e) { console.warn("[corgi] claude status", e); return; }
+  if (!claudeInfo.available) {
+    emptyCopy.innerHTML = "Short for <em>corrugated</em>. I'm in demo mode: install <strong>Claude Code</strong> and sign in to give me a real brain.";
+    (statusText.parentElement as HTMLElement).title = claudeInfo.error ?? "";
+    return;
+  }
+  const saved = loadChat();
+  claude = new ClaudeCliAssistant(host.claude, (fn) => host.on("claude-event", fn as never), saved.sessionId, () => { saveChat(); setHeadActions(); });
+  assistant = claude;
+  statusText.textContent = "Claude Code";
+  (statusText.parentElement as HTMLElement).title = `Claude Code ${claudeInfo.version} · chats saved in ${claudeInfo.workspace}`;
+  card.dataset.brain = "claude";
+  emptyCopy.innerHTML = "Short for <em>corrugated</em>. Powered by Claude: ask me anything, and I can look things up on the web.";
+  SUGGESTIONS = ["What can you do?", "Tell me a joke", "What's in the news today?"];
+  // pick up where we left off
+  if (saved.messages.length) {
+    history.push(...saved.messages);
+    for (const m of saved.messages) addMessage(m.role, formatMessage(m.content), () => m.content);
+  }
+  setChips(); setHeadActions();
 }
 
 // --- composer: auto-growing textarea, Enter to send, Shift+Enter newline, Up to recall
@@ -585,6 +687,7 @@ window.addEventListener("resize", () => corgi.resize());
 // ------------------------------------------------------------------ boot
 async function boot() {
   setSendState();
+  const connecting = connectClaude();
   try {
     await corgi.load("./models/corgi.glb");
   } catch (e) {
@@ -592,6 +695,7 @@ async function boot() {
     console.error(e);
     return;
   }
+  await connecting;
   loading.classList.add("done");
   corgi.start();
   corgi.play("enter");
@@ -658,6 +762,8 @@ window.__corgiDemo = (step: string) => {
         break;
       }
       if (step.startsWith("play=")) { hideBubble(); corgi.play(step.slice(5) as Parameters<typeof corgi.play>[0]); break; }
+      if (step.startsWith("ask=")) { hideBubble(); void send(step.slice(4)); break; }
+      if (step === "new-chat") { newChat(); break; }
       if (step.startsWith("react=")) { hideBubble(); corgi.react(step.slice(6) as Parameters<typeof corgi.react>[0]); break; }
       if (step.startsWith("look=")) {
         const [tone, exposure, env, key] = step.slice(5).split("/");

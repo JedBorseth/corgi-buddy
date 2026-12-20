@@ -5,6 +5,7 @@ import {
 import path from "node:path";
 import fs from "node:fs";
 import { createFullscreenWatcher, hwndFromBuffer, type FullscreenWatcher } from "./fullscreen";
+import { claudeStatus, ensureWorkspace, openInTerminal, runClaude, sessionName, systemPrompt, workspaceDir, type Run } from "./claude";
 import { dockFor, edgeX, reanchorX, restingBounds, restorePlacement, type Dock, type SavedPlacement } from "./placement";
 
 // Base overlay size in DIPs at "medium" scale; the renderer lays out inside it.
@@ -391,6 +392,38 @@ ipcMain.on("set-size", (_e, s: SizeKey) => { if (s in SIZES) setSize(s); });
 ipcMain.on("set-launch-at-login", (_e, on: boolean) => setLaunchAtLogin(!!on));
 ipcMain.on("set-hide-in-fullscreen", (_e, on: boolean) => setHideInFullscreen(!!on));
 ipcMain.on("hide", () => hideCorgi());
+
+// ------------------------------------------------------------------ Claude Code bridge
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const runs = new Map<string, Run>();
+const promptFile = () => path.join(app.getPath("userData"), "claude-system-prompt.md");
+
+ipcMain.handle("claude-status", (_e, refresh?: boolean) => claudeStatus(workspaceDir(), !!refresh));
+
+ipcMain.on("claude-send", async (_e, reqId: unknown, req: { prompt?: unknown; sessionId?: unknown }) => {
+  if (typeof reqId !== "string" || reqId.length > 64 || runs.has(reqId)) return;
+  const reply = (ev: unknown) => send("claude-event", reqId, ev);
+  const prompt = typeof req?.prompt === "string" ? req.prompt.slice(0, 200_000) : "";
+  const sessionId = typeof req?.sessionId === "string" && UUID.test(req.sessionId) ? req.sessionId : undefined;
+  if (!prompt.trim()) { reply({ type: "error", code: "failed", message: "Empty message." }); return; }
+  const status = await claudeStatus(workspaceDir());
+  if (!status.available || !status.path) { reply({ type: "error", code: "missing", message: status.error ?? "Claude Code isn't available." }); return; }
+  try {
+    ensureWorkspace(status.workspace);
+    fs.writeFileSync(promptFile(), systemPrompt());
+  } catch (e) { reply({ type: "error", code: "failed", message: `Couldn't prepare ${status.workspace}: ${(e as Error).message}` }); return; }
+  const run = runClaude(status.path, { prompt, sessionId, name: sessionId ? undefined : sessionName(prompt) }, {
+    workspace: status.workspace, systemPromptFile: promptFile(), onEvent: reply,
+  });
+  runs.set(reqId, run);
+  void run.done.then(() => runs.delete(reqId));
+});
+ipcMain.on("claude-cancel", (_e, reqId: unknown) => { if (typeof reqId === "string") runs.get(reqId)?.cancel(); });
+ipcMain.handle("claude-open-terminal", async (_e, sessionId: unknown) => {
+  const status = await claudeStatus(workspaceDir());
+  if (!status.path || typeof sessionId !== "string" || !UUID.test(sessionId)) return false;
+  return openInTerminal(status.path, sessionId, status.workspace);
+});
 ipcMain.on("quit", () => app.quit());
 
 // ------------------------------------------------------------------ tray + shortcut
@@ -486,6 +519,7 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true;
     saveState();
     fsWatcher?.stop();
+    for (const r of runs.values()) r.cancel();
     for (const t of [dragTimer, fallTimer]) if (t) clearInterval(t);
     if (cursorTimer) clearInterval(cursorTimer);
     if (reanchorTimer) clearTimeout(reanchorTimer);
