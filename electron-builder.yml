@@ -1,6 +1,6 @@
 appId: com.corgi.buddy
 productName: Corgi
-copyright: Corgi
+copyright: Copyright © 2026 Corgi
 directories:
   buildResources: build
   output: release
@@ -8,9 +8,25 @@ files:
   - dist/**
   - dist-electron/**
   - package.json
+  # koffi ships prebuilt FFI binaries for every OS; keep only the Windows x64 one.
+  - "!node_modules/koffi/build/koffi/{darwin_*,freebsd_*,linux_*,musl_*,openbsd_*,win32_ia32,win32_arm64}/**"
+  - "!node_modules/koffi/src/**"
+  - "!node_modules/koffi/{vendor,doc,lib}/**"
+  - "!node_modules/koffi/build/koffi/win32_x64/*.{exp,lib}"
+  - "!**/*.map"
+asarUnpack:
+  - node_modules/koffi/build/koffi/win32_x64/**
+# koffi uses its bundled prebuild; never try to compile native modules for Windows from Linux.
+npmRebuild: false
 extraResources:
   - from: build/icon.png
     to: icon.png
+  - from: build/icon.ico
+    to: icon.ico
+  - from: build/tray.ico
+    to: tray.ico
+  - from: build/tray.png
+    to: tray.png
 asar: true
 win:
   target:
@@ -18,9 +34,20 @@ win:
       arch: [x64]
     - target: zip
       arch: [x64]
-  icon: build/icon.png
+  icon: build/icon.ico
+  executableName: Corgi
+  requestedExecutionLevel: asInvoker
+  artifactName: Corgi-${version}-win-${arch}.${ext}  # zip; nsis sets its own below
 nsis:
   oneClick: true
   perMachine: false
+  runAfterFinish: true
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
   shortcutName: Corgi
+  uninstallDisplayName: Corgi
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  deleteAppDataOnUninstall: false
   artifactName: Corgi-Setup-${version}.${ext}
